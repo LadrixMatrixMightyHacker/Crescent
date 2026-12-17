@@ -9,7 +9,7 @@
 import * as db from './db.js';
 import * as store from './store.js';
 import { deriveKey, randomBytes, toB64, fromB64, makeVerifier, checkVerifier, encryptJSON, decryptJSON, encryptBytes, decryptBytes, ITERATIONS } from './crypto.js';
-import { h, icon, toast, confirmSheet } from './util.js';
+import { h, icon, toast, confirmSheet, secretInput, revealToggle } from './util.js';
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
 
 export const syncBus = new EventTarget();
@@ -178,6 +178,45 @@ export async function setPassphrase(passphrase) {
   return true;
 }
 
+// Nouvelle phrase secrète, depuis un appareil qui a déjà tout : on efface la
+// copie chiffrée du serveur et on renvoie tout, chiffré avec la nouvelle clé.
+export async function changePassphrase(passphrase) {
+  if (!key) throw new Error('Cet appareil n’est pas synchronisé.');
+  while (running) await new Promise((r) => setTimeout(r, 200));
+  running = true; // bloque la synchro automatique pendant le changement
+  try {
+    await changeKeyNow(passphrase);
+  } finally {
+    running = false;
+  }
+  await syncNow({ quiet: false });
+}
+
+async function changeKeyNow(passphrase) {
+  await pull();
+  const salt = randomBytes(16);
+  const k = await deriveKey(passphrase, salt);
+  const payload = JSON.stringify({ salt: toB64(salt), verifier: await makeVerifier(k), iterations: ITERATIONS });
+  await rest(`items?id=neq.${CRYPTO_ROW}`, { method: 'DELETE', headers: { Prefer: 'return=minimal' } });
+  await rest('items?on_conflict=user_id,id', {
+    method: 'POST',
+    headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+    body: JSON.stringify([{ user_id: await userId(), id: CRYPTO_ROW, kind: 'crypto', updated_at: Date.now(), deleted: false, payload }]),
+  });
+  await keepKey(k);
+  // Tout est à renvoyer.
+  for (const storeName of ['notes', 'projects', 'files']) {
+    for (const r of await db.getAll(storeName)) {
+      const next = { ...r, syncedAt: 0 };
+      if (storeName === 'files') { next.uploaded = false; next.blobRev = Date.now(); }
+      await db.put(storeName, next);
+    }
+  }
+  const lockMeta = await db.get('meta', 'lock');
+  if (lockMeta) await db.put('meta', { ...lockMeta, syncedAt: 0 });
+  await db.remove('meta', 'cursor');
+}
+
 /* ---------- Envoi / réception ---------- */
 
 const isDirty = (r) => (r.updatedAt || 0) > (r.syncedAt || 0);
@@ -296,6 +335,10 @@ async function apply(kind, obj) {
   return false;
 }
 
+class KeyChanged extends Error {
+  constructor() { super('Phrase secrète changée sur un autre appareil.'); }
+}
+
 async function pull() {
   let cursor = (await db.get('meta', 'cursor'))?.value || 0;
   let changed = 0;
@@ -303,7 +346,18 @@ async function pull() {
     const rows = await (await rest(`items?select=id,kind,seq,payload&seq=gt.${cursor}&order=seq.asc&limit=500`)).json();
     for (const row of rows) {
       cursor = Math.max(cursor, row.seq);
-      if (row.id === CRYPTO_ROW) continue;
+      if (row.id === CRYPTO_ROW) {
+        // Phrase secrète changée depuis un autre appareil : on oublie l'ancienne clé.
+        let same = false;
+        try { same = await checkVerifier(key, JSON.parse(row.payload).verifier); } catch { /* illisible */ }
+        if (!same) {
+          key = null;
+          await db.remove('meta', 'syncKey');
+          await db.remove('meta', 'cursor');
+          throw new KeyChanged();
+        }
+        continue;
+      }
       let obj;
       try {
         obj = await decryptJSON(key, row.payload);
@@ -393,6 +447,11 @@ export async function syncNow({ quiet = true } = {}) {
     if (pulled || files) syncBus.dispatchEvent(new Event('pulled'));
     if (!quiet) toast('Synchronisation terminée');
   } catch (err) {
+    if (err instanceof KeyChanged) {
+      setStatus({ busy: false, level: 'error', text: 'Phrase secrète changée : entre la nouvelle dans Réglages', error: err.message });
+      syncBus.dispatchEvent(new Event('status'));
+      return;
+    }
     console.error(err);
     const offline = !navigator.onLine || err instanceof TypeError;
     setStatus({
@@ -465,8 +524,8 @@ export async function renderSettingsSection(el, rerender) {
   if (!(await hasKey())) {
     let exists = null;
     try { exists = await remoteCrypto(); } catch (e) { fail(e); }
-    const p1 = h('input', { class: 'field', type: 'password', placeholder: 'Phrase secrète', autocomplete: 'new-password' });
-    const p2 = exists ? null : h('input', { class: 'field', type: 'password', placeholder: 'La retaper', autocomplete: 'new-password' });
+    const p1 = secretInput('Phrase secrète');
+    const p2 = exists ? null : secretInput('La retaper');
     const submit = async (e) => {
       e.preventDefault();
       err.hidden = true;
@@ -491,7 +550,8 @@ export async function renderSettingsSection(el, rerender) {
           h('strong', {}, 'Choisis ta phrase secrète.'),
           h('p', {}, 'Elle chiffre tout avant l’envoi : personne d’autre, ni Supabase ni moi, ne peut lire tes notes. Si tu la perds, tes données synchronisées seront illisibles. Écris-la sur papier et range-la.'),
         ),
-      h('form', { class: 'stack', onsubmit: submit }, p1, p2, err, h('div', { class: 'row' }, btn)),
+      h('form', { class: 'stack', onsubmit: submit }, p1, p2, revealToggle(p1, p2), err, h('div', { class: 'row' }, btn)),
+      exists ? h('p', { class: 'muted small' }, 'Phrase oubliée ? Sur un appareil déjà synchronisé, va dans Réglages > Synchronisation > « Changer la phrase secrète ».') : '',
       h('button', { class: 'btn btn-ghost', onclick: async () => { await signOut(); rerender(); } }, 'Changer de compte'),
     );
     p1.focus();
@@ -501,10 +561,11 @@ export async function renderSettingsSection(el, rerender) {
   const s = status();
   el.replaceChildren(title,
     h('p', { class: `sync-state ${s.level || ''}` }, icon('sync', s.busy ? 'spin' : ''), s.text || 'Prête'),
-    s.level === 'error' && s.error ? h('p', { class: 'muted small' }, `Détail : ${s.error}`) : null,
+    s.level === 'error' && s.error ? h('p', { class: 'muted small' }, `Détail : ${s.error}`) : '',
     h('p', { class: 'muted' }, `Compte : ${session.user?.email || ''}. Tes notes, projets, photos et fichiers sont chiffrés sur cet appareil avant l’envoi.`),
     h('div', { class: 'row' },
       h('button', { class: 'btn btn-primary', onclick: async () => { await syncNow({ quiet: false }); rerender(); } }, icon('sync'), 'Synchroniser maintenant'),
+      h('button', { class: 'btn', onclick: () => changeSheet(rerender) }, 'Changer la phrase secrète'),
       h('button', { class: 'btn', onclick: async () => {
         const ok = await confirmSheet({
           title: 'Déconnecter cet appareil ?',
@@ -515,4 +576,41 @@ export async function renderSettingsSection(el, rerender) {
       } }, 'Déconnecter cet appareil'),
     ),
   );
+}
+
+function changeSheet(rerender) {
+  const p1 = secretInput('Nouvelle phrase secrète');
+  const p2 = secretInput('La retaper');
+  const err = h('p', { class: 'form-error', hidden: true });
+  const close = () => overlay.remove();
+  const btn = h('button', { class: 'btn btn-primary', type: 'submit' }, 'Changer');
+  const submit = async (e) => {
+    e.preventDefault();
+    err.hidden = true;
+    const bad = (m) => { err.textContent = m; err.hidden = false; };
+    if (p1.value.length < 10) return bad('Au moins 10 caractères, par exemple quatre mots au hasard.');
+    if (p1.value !== p2.value) return bad('Les deux phrases sont différentes.');
+    btn.disabled = true;
+    btn.textContent = 'Changement…';
+    try {
+      await changePassphrase(p1.value);
+      close();
+      toast('Phrase secrète changée. Entre la nouvelle sur tes autres appareils.');
+      rerender();
+    } catch (e2) {
+      bad(e2.message || String(e2));
+      btn.disabled = false;
+      btn.textContent = 'Changer';
+    }
+  };
+  const overlay = h('div', { class: 'overlay', onclick: (e) => { if (e.target === overlay) close(); } },
+    h('form', { class: 'sheet', role: 'dialog', 'aria-modal': 'true', onsubmit: submit },
+      h('h2', {}, 'Changer la phrase secrète'),
+      h('p', { class: 'muted' }, 'Tes notes sont renvoyées au serveur, chiffrées avec la nouvelle phrase. Tes autres appareils te la demanderont. Écris-la sur papier.'),
+      p1, p2, revealToggle(p1, p2), err,
+      h('div', { class: 'sheet-actions' }, h('button', { class: 'btn', type: 'button', onclick: close }, 'Annuler'), btn),
+    ),
+  );
+  document.body.append(overlay);
+  p1.focus();
 }

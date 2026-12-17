@@ -260,12 +260,35 @@ export function choiceSheet({ title, message, options }) {
   });
 }
 
+// Champ secret : masqué, mais sans proposition de mot de passe généré par le
+// navigateur (un mot de passe inventé par le navigateur, on ne le connaît pas).
+const MASK = typeof CSS !== 'undefined' && CSS.supports && CSS.supports('-webkit-text-security', 'disc');
+export function secretInput(placeholder) {
+  return h('input', {
+    class: 'field secret', type: MASK ? 'text' : 'password', placeholder,
+    autocomplete: 'off', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false',
+    'data-lpignore': 'true', 'data-1p-ignore': 'true', 'data-form-type': 'other',
+  });
+}
+
+// Case « Afficher » pour voir ce qu'on tape.
+export function revealToggle(...inputs) {
+  const box = h('input', { type: 'checkbox' });
+  box.addEventListener('change', () => {
+    for (const i of inputs.filter(Boolean)) {
+      i.classList.toggle('shown', box.checked);
+      if (!MASK) i.type = box.checked ? 'text' : 'password';
+    }
+  });
+  return h('label', { class: 'reveal' }, box, 'Afficher ce que je tape');
+}
+
 // Demande un mot de passe (avec confirmation si on le crée). Renvoie le texte ou null.
 export function passwordSheet({ title, message, create = false, confirm = 'Valider', check }) {
   return new Promise((resolve) => {
     const err = h('p', { class: 'form-error', hidden: true });
-    const pw = h('input', { type: 'password', class: 'field', placeholder: 'Mot de passe', autocomplete: create ? 'new-password' : 'current-password' });
-    const pw2 = create ? h('input', { type: 'password', class: 'field', placeholder: 'Le retaper', autocomplete: 'new-password' }) : null;
+    const pw = secretInput('Mot de passe');
+    const pw2 = create ? secretInput('Le retaper') : null;
     const close = (v) => { overlay.remove(); resolve(v); };
     const submit = async (e) => {
       e?.preventDefault();
@@ -286,7 +309,7 @@ export function passwordSheet({ title, message, create = false, confirm = 'Valid
       h('form', { class: 'sheet', role: 'dialog', 'aria-modal': 'true', onsubmit: submit },
         h('h2', {}, title),
         message ? h('p', { class: 'muted' }, message) : null,
-        pw, pw2, err,
+        pw, pw2, revealToggle(pw, pw2), err,
         h('div', { class: 'sheet-actions' },
           h('button', { class: 'btn', type: 'button', onclick: () => close(null) }, 'Annuler'),
           btn,

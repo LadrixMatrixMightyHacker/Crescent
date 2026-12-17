@@ -521,3 +521,9 @@ a.card:hover { border-color: var(--line-2); background: #121214; }
   .offline-pill { left: 16px; right: auto; bottom: calc(var(--tabbar) + var(--safe-bottom) + 34px); }
   body.editing .offline-pill { bottom: calc(66px + var(--safe-bottom)); }
 }
+
+/* Champs secrets et case « Afficher » */
+.secret { -webkit-text-security: disc; }
+.secret.shown { -webkit-text-security: none; }
+.reveal { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--muted, #9a9aa2); cursor: pointer; }
+.reveal input { width: 16px; height: 16px; accent-color: currentColor; }
