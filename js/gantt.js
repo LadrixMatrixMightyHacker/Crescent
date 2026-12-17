@@ -15,6 +15,7 @@ const ZOOMS = [
 const MONTHS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
 const MONTHS_SHORT = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
 
+const FOLD_KEY = 'crescent.ganttFold';
 let zoom = window.matchMedia('(max-width: 899px)').matches ? 'month' : 'week';
 
 /* ----- Plein écran / vue horizontale -----
@@ -87,10 +88,32 @@ export async function renderGantt(container, { filter, onFilter, header }) {
   const projects = new Map(projectsAll.map((p) => [p.id, p]));
   if (filter && !projects.has(filter)) filter = undefined;
   const tasks = await store.listTasks(filter === undefined ? {} : { projectId: filter });
-  const dated = tasks.filter(span);
-  const undated = tasks.filter((t) => !span(t));
   const refresh = () => renderGantt(container, { filter, onFilter, header });
   lastRefresh = refresh;
+
+  // Un jalon couvre automatiquement ses tâches : du début de la première à la fin de la dernière.
+  const msIds = new Set(tasks.filter((t) => t.milestone).map((t) => t.id));
+  const kids = new Map(); // jalon -> toutes ses tâches
+  const ext = new Map(); // jalon -> [début, fin] de ses tâches datées
+  const union = (x, y) => (!x ? y : !y ? x : [x[0] < y[0] ? x[0] : y[0], x[1] > y[1] ? x[1] : y[1]]);
+  for (const t of tasks) {
+    if (t.milestone || !msIds.has(t.milestoneId)) continue;
+    if (!kids.has(t.milestoneId)) kids.set(t.milestoneId, []);
+    kids.get(t.milestoneId).push(t);
+    const sp = span(t);
+    if (sp) ext.set(t.milestoneId, union(ext.get(t.milestoneId), sp));
+  }
+  const rowSpan = (t) => (t.milestone ? union(span(t), ext.get(t.id)) : span(t));
+  const dated = tasks.filter(rowSpan);
+  const undated = tasks.filter((t) => !rowSpan(t));
+
+  // Replier / déplier (mémorisé sur l'appareil) : « p:<projet> » et « m:<jalon> ».
+  const folded = new Set(JSON.parse(localStorage.getItem(FOLD_KEY) || '[]'));
+  const saveFold = () => { localStorage.setItem(FOLD_KEY, JSON.stringify([...folded])); refresh(); };
+  const chev = (k) => h('button', {
+    class: `gfold ${folded.has(k) ? 'closed' : ''}`, type: 'button', title: folded.has(k) ? 'Déplier' : 'Replier', 'aria-label': folded.has(k) ? 'Déplier' : 'Replier',
+    onclick: (e) => { e.preventDefault(); e.stopPropagation(); if (folded.has(k)) folded.delete(k); else folded.add(k); saveFold(); },
+  }, icon('down'));
 
   const chipsBar = h('div', { class: 'filter-bar' },
     h('button', { class: `filter ${filter === undefined ? 'active' : ''}`, onclick: () => onFilter(undefined) }, 'Tous'),
@@ -125,7 +148,7 @@ export async function renderGantt(container, { filter, onFilter, header }) {
   const today = store.todayISO();
   let min = today;
   let max = today;
-  for (const t of dated) { const [a, b] = span(t); if (a < min) min = a; if (b > max) max = b; }
+  for (const t of dated) { const [a, b] = rowSpan(t); if (a < min) min = a; if (b > max) max = b; }
   const dayW = ZOOMS.find((z) => z.key === zoom).dayW;
   const padBefore = zoom === 'week' ? 7 : zoom === 'month' ? 14 : 30;
   const padAfter = zoom === 'week' ? 21 : zoom === 'month' ? 45 : 120;
@@ -175,7 +198,7 @@ export async function renderGantt(container, { filter, onFilter, header }) {
 
   const rows = [];
   for (const g of groups) {
-    g.list.sort((a, b) => span(a)[0].localeCompare(span(b)[0]) || span(a)[1].localeCompare(span(b)[1]));
+    g.list.sort((a, b) => rowSpan(a)[0].localeCompare(rowSpan(b)[0]) || rowSpan(a)[1].localeCompare(rowSpan(b)[1]));
     // Chaque jalon suivi de ses tâches, puis les tâches sans jalon.
     const ms = store.sortMilestones(g.list);
     if (ms.length) {
@@ -188,26 +211,43 @@ export async function renderGantt(container, { filter, onFilter, header }) {
     const all = tasks.filter((t) => (t.projectId || '') === (g.project?.id || ''));
     const pr = store.progress(all);
     if (g.project) {
-      const a = g.list.map((t) => span(t)[0]).sort()[0];
-      const b = g.list.map((t) => span(t)[1]).sort().pop();
+      const a = g.list.map((t) => rowSpan(t)[0]).sort()[0];
+      const b = g.list.map((t) => rowSpan(t)[1]).sort().pop();
       const x = dayIndex(a, origin) * dayW;
       const w = (dayIndex(b, origin) - dayIndex(a, origin) + 1) * dayW;
       const sum = h('div', { class: 'gbar summary', style: `left:${x}px;width:${w}px`, title: `${g.project.name} : ${pr.pct} %` }, h('span', { class: 'gfill', style: `width:${pr.pct}%` }));
       sum.style.setProperty('--pc', store.projectColor(g.project));
       rows.push(h('div', { class: 'grw group' },
-        h('a', { class: 'glabel', href: `#/gantt/${g.project.id}` }, tile(g.project, 'mini'), h('span', { class: 'gname' }, g.project.name), h('span', { class: 'gpct' }, `${pr.pct} %`)),
+        h('div', { class: 'glabel' }, chev(`p:${g.project.id}`),
+          h('a', { class: 'gopen', href: `#/gantt/${g.project.id}` }, tile(g.project, 'mini'), h('span', { class: 'gname' }, g.project.name), h('span', { class: 'gpct' }, `${pr.pct} %`))),
         h('div', { class: 'gtrack', style: `width:${width}px` }, sum),
       ));
     } else if (groups.length > 1 || filter === null) {
-      rows.push(h('div', { class: 'grw group' }, h('div', { class: 'glabel' }, h('span', { class: 'gname muted' }, 'Sans projet')), h('div', { class: 'gtrack', style: `width:${width}px` })));
+      rows.push(h('div', { class: 'grw group' }, h('div', { class: 'glabel' }, chev('p:'), h('span', { class: 'gname muted' }, 'Sans projet')), h('div', { class: 'gtrack', style: `width:${width}px` })));
     }
-    for (const t of g.list) rows.push(taskRow(t, g.project, origin, dayW, width, refresh));
+    const groupOpen = !folded.has(`p:${g.project?.id || ''}`) || (!g.project && groups.length === 1 && filter !== null);
+    if (!groupOpen) continue;
+    for (const t of g.list) {
+      if (!t.milestone && msIds.has(t.milestoneId) && folded.has(`m:${t.milestoneId}`)) continue;
+      const hasKids = t.milestone && g.list.some((x) => !x.milestone && x.milestoneId === t.id);
+      rows.push(taskRow(t, g.project, origin, dayW, width, refresh, {
+        fold: hasKids ? chev(`m:${t.id}`) : null, ext: ext.get(t.id), kids: kids.get(t.id) || [],
+      }));
+    }
   }
+
+  // Tout replier (projets et jalons) ou tout déplier.
+  const foldKeys = [...groups.map((g) => `p:${g.project?.id || ''}`), ...[...msIds].filter((id) => dated.some((t) => t.milestoneId === id && !t.milestone)).map((id) => `m:${id}`)];
+  const anyOpen = foldKeys.some((k) => !folded.has(k));
+  const foldAll = h('button', { class: 'gfold-all', type: 'button', onclick: () => {
+    if (anyOpen) foldKeys.forEach((k) => folded.add(k)); else foldKeys.forEach((k) => folded.delete(k));
+    saveFold();
+  } }, anyOpen ? 'Tout replier' : 'Tout déplier');
 
   const scroller = h('div', { class: 'gantt-scroll' },
     h('div', { class: 'gantt-inner', style: `--label-w:var(--glabel-w);width:calc(var(--glabel-w) + ${width}px)` },
       h('div', { class: 'grw ghead' },
-        h('div', { class: 'glabel head' }, h('span', { class: 'muted small' }, `${dated.length} tâche${dated.length > 1 ? 's' : ''}`)),
+        h('div', { class: 'glabel head' }, h('span', { class: 'muted small gcount' }, `${dated.length} tâche${dated.length > 1 ? 's' : ''}`), foldAll),
         h('div', { class: 'gtrack', style: `width:${width}px` }, h('div', { class: 'months' }, ...monthEls), h('div', { class: 'ticks' }, ...ticks)),
       ),
       h('div', { class: 'gbody' }, h('div', { class: 'grid-wrap' }, grid), ...rows),
@@ -238,7 +278,8 @@ export async function renderGantt(container, { filter, onFilter, header }) {
   });
 }
 
-function taskRow(t, project, origin, dayW, width, refresh) {
+function taskRow(t, project, origin, dayW, width, refresh, { fold = null, ext = null, kids = [] } = {}) {
+  if (t.milestone && ext) return milestoneRow(t, project, origin, dayW, width, refresh, fold, ext, kids);
   const [a, b] = span(t);
   const x0 = dayIndex(a, origin);
   const len = dayIndex(b, origin) - x0 + 1;
@@ -256,10 +297,41 @@ function taskRow(t, project, origin, dayW, width, refresh) {
   if (project) bar.style.setProperty('--pc', store.projectColor(project));
   enableDrag(bar, t, dayW, refresh);
   return h('div', { class: `grw task ${t.status === 'done' ? 'is-done' : ''} ${milestone ? 'is-ms' : t.milestoneId ? 'in-ms' : ''}` },
-    h('button', { class: 'glabel', onclick: async () => { if (await taskSheet(t)) refresh(); } },
-      milestone ? h('span', { class: 'msd' }, '◆') : h('span', { class: `gdot s-${t.status}` }), h('span', { class: 'gname' }, t.title)),
+    rowLabel(t, refresh, fold),
     h('div', { class: 'gtrack', style: `width:${width}px` }, bar, milestone ? h('span', { class: 'ms-label', style: `left:${(dayIndex(b, origin) + 1) * dayW + 8}px` }, t.title) : null),
   );
+}
+
+function rowLabel(t, refresh, fold) {
+  return h('div', { class: 'glabel' }, fold || (t.milestone ? h('span', { class: 'gfold spacer' }) : null),
+    h('button', { class: 'gopen', onclick: async () => { if (await taskSheet(t)) refresh(); } },
+      t.milestone ? h('span', { class: 'msd' }, '◆') : h('span', { class: `gdot s-${t.status}` }), h('span', { class: 'gname' }, t.title)));
+}
+
+// Jalon avec des tâches : une barre du début de la première tâche à la fin de
+// la dernière (avec l'avancement), et le losange à sa date s'il en a une.
+function milestoneRow(t, project, origin, dayW, width, refresh, fold, ext, kids) {
+  const own = span(t);
+  const done = kids.filter((k) => k.status === 'done').length;
+  const pct = kids.length ? Math.round((done / kids.length) * 100) : 0;
+  const x = dayIndex(ext[0], origin) * dayW;
+  const w = (dayIndex(ext[1], origin) - dayIndex(ext[0], origin) + 1) * dayW;
+  const sum = h('div', { class: 'gbar summary ms-sum', style: `left:${x}px;width:${w}px`, title: `${t.title}\n${ext[0]} → ${ext[1]} · ${pct} %`, onclick: async () => { if (await taskSheet(t)) refresh(); } },
+    h('span', { class: 'gfill', style: `width:${pct}%` }));
+  const late = t.status !== 'done' && t.due && t.due < store.todayISO();
+  const parts = [sum];
+  let labelX = (dayIndex(ext[1], origin) + 1) * dayW + 8;
+  if (own) {
+    const d = h('div', { class: `gbar milestone s-${t.status} ${late ? 'late' : ''}`, style: `left:${(dayIndex(own[1], origin) + 0.5) * dayW}px`, title: `${t.title}\nÉchéance : ${own[1]}` });
+    enableDrag(d, t, dayW, refresh);
+    parts.push(d);
+    labelX = Math.max(labelX, (dayIndex(own[1], origin) + 1) * dayW + 8);
+  }
+  parts.push(h('span', { class: 'ms-label', style: `left:${labelX}px` }, `${t.title} · ${pct} %`));
+  if (project) parts.forEach((el) => el.style?.setProperty('--pc', store.projectColor(project)));
+  return h('div', { class: `grw task is-ms has-sum ${t.status === 'done' ? 'is-done' : ''}` },
+    rowLabel(t, refresh, fold),
+    h('div', { class: 'gtrack', style: `width:${width}px` }, ...parts));
 }
 
 // Glisser à la souris : la barre entière déplace les deux dates, un bord n'en change qu'une.

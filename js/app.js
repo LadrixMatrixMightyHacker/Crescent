@@ -9,7 +9,7 @@ import * as sync from './sync.js';
 import { renderBoard, taskSheet, progressBar } from './tasks.js';
 import { renderGantt, exitGanttFull } from './gantt.js';
 
-export const APP_VERSION = '0.9.0';
+export const APP_VERSION = '0.9.1';
 
 const NAV = [
   { name: 'notes', label: 'Notes', icon: 'notes' },
@@ -267,7 +267,9 @@ function matches(note, q) {
 
 async function refreshList() {
   if (!notesState) return;
-  const all = await store.listNotes({ projectId: notesState.projectId || undefined });
+  const st = notesState;
+  const all = await store.listNotes({ projectId: st.projectId || undefined });
+  if (st !== notesState) return; // on a changé de page entre-temps
   const notes = all.filter((n) => matches(n, notesState.query));
   notesState.visible = notes;
   const alive = new Set(all.map((n) => n.id));

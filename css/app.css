@@ -862,3 +862,23 @@ button.ms-group-head:hover .ms-name { text-decoration: underline; text-underline
 .grw.task.is-ms .glabel { color: var(--text); font-weight: 600; }
 .grw.task.in-ms .glabel { padding-left: 34px; }
 @media (max-width: 899px) { .grw.task.in-ms .glabel { padding-left: 22px; } }
+
+/* ---------- 0.9.1 : replier dans le Gantt, jalons étirés ---------- */
+.gopen { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; height: 100%; background: none; border: 0; padding: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.gfold { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; margin-left: -6px; border-radius: 6px; color: var(--muted); background: none; border: 0; cursor: pointer; }
+.gfold:hover { background: var(--panel-2); color: var(--text); }
+.gfold .icon, .gfold svg { width: 10px; height: 10px; transition: transform 0.15s; }
+.gfold.closed svg { transform: rotate(-90deg); }
+.grw.task .glabel:has(.gfold) { padding-left: 16px; }
+.grw.task.in-ms .glabel { padding-left: 40px; }
+.glabel.head { justify-content: space-between; }
+.gfold-all { background: none; border: 0; color: var(--muted); font-size: 12px; cursor: pointer; padding: 4px 0; white-space: nowrap; }
+.gfold-all:hover { color: var(--text); text-decoration: underline; }
+.gbar.summary.ms-sum { top: 13px; height: 12px; cursor: pointer; background: color-mix(in srgb, var(--pc) 16%, transparent); border: 1px solid color-mix(in srgb, var(--pc) 45%, transparent); }
+.gbar.summary.ms-sum .gfill { background: color-mix(in srgb, var(--pc) 70%, transparent); border-radius: 3px; }
+@media (max-width: 899px) {
+  .grw.task .glabel:has(.gfold) { padding-left: 10px; }
+  .grw.task.in-ms .glabel { padding-left: 26px; }
+  .gcount { display: none; }
+}
+.gfold.spacer { pointer-events: none; }
