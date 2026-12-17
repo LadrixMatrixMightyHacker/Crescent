@@ -103,6 +103,7 @@ export async function saveNote(note) {
   await db.put('notes', rec);
   changed('note', note.id);
   await syncFileLocks(note);
+  await syncNoteTasks(note);
   return note;
 }
 
@@ -115,6 +116,7 @@ export async function deleteNote(id) {
   delete note.sealed;
   await db.put('notes', note);
   changed('note', id);
+  await syncNoteTasks(note);
 }
 
 export function isEmptyNote(note) {
@@ -277,7 +279,73 @@ export async function listTasks({ projectId } = {}) {
   return tasks.sort((a, b) => (a.order || 0) - (b.order || 0));
 }
 
+/* ----- Cases à cocher des notes = tâches ----- */
+// Une case à cocher devient une tâche quand la note est dans un projet, ou
+// quand on lui donne une date. La note reste la référence : texte, case cochée
+// et dates. Les notes verrouillées ne créent pas de tâches (elles resteraient
+// lisibles en dehors du verrou).
+const noteTaskId = (blockId) => `chk-${blockId}`;
+
+function isTaskBlock(note, b) {
+  return b.type === 'check' && b.text.trim() && (note.projectId || b.start || b.due);
+}
+
+export async function syncNoteTasks(note) {
+  const live = !note.deleted && !note.locked;
+  const wanted = new Map();
+  if (live) for (const b of note.blocks || []) if (isTaskBlock(note, b)) wanted.set(noteTaskId(b.id), b);
+  const existing = (await db.getAll('tasks')).filter((t) => t.noteId === note.id && !t.deleted);
+  for (const t of existing) {
+    if (!wanted.has(t.id)) await db.put('tasks', { id: t.id, deleted: true, updatedAt: Date.now(), device: await deviceId() });
+  }
+  const dev = await deviceId();
+  let order = Date.now();
+  for (const [id, b] of wanted) {
+    const cur = await db.get('tasks', id);
+    const status = b.checked ? 'done' : (cur && !cur.deleted && cur.status === 'doing' ? 'doing' : 'todo');
+    const next = {
+      ...(cur && !cur.deleted ? cur : { id, createdAt: Date.now(), order: order++, notes: '' }),
+      title: b.text.trim(), status, start: b.start || null, due: b.due || null,
+      projectId: note.projectId || null, noteId: note.id, blockId: b.id, deleted: false,
+    };
+    if (status === 'done' && !next.doneAt) next.doneAt = Date.now();
+    if (status !== 'done') delete next.doneAt;
+    const same = cur && !cur.deleted && ['title', 'status', 'start', 'due', 'projectId'].every((k) => (cur[k] ?? null) === (next[k] ?? null));
+    if (same) continue;
+    next.updatedAt = Date.now();
+    next.device = dev;
+    await db.put('tasks', next);
+  }
+  changed('task', null);
+}
+
+// Une tâche liée à une note, modifiée depuis Tâches ou le Gantt : on reporte
+// le changement dans la note.
+async function pushTaskToNote(task, removed = false) {
+  if (!task.noteId) return;
+  const raw = await db.get('notes', task.noteId);
+  if (!raw || raw.deleted || raw.locked) return;
+  const b = (raw.blocks || []).find((x) => x.id === task.blockId);
+  if (!b) return;
+  if (removed) {
+    raw.blocks = raw.blocks.filter((x) => x.id !== b.id);
+    if (!raw.blocks.length) raw.blocks.push(newBlock('text'));
+  } else {
+    const checked = task.status === 'done';
+    if (b.text === task.title && !!b.checked === checked && (b.start || null) === (task.start || null) && (b.due || null) === (task.due || null)) return;
+    b.text = task.title;
+    b.checked = checked;
+    if (task.start) b.start = task.start; else delete b.start;
+    if (task.due) b.due = task.due; else delete b.due;
+  }
+  raw.updatedAt = Date.now();
+  raw.device = await deviceId();
+  await db.put('notes', raw);
+  changed('note', raw.id);
+}
+
 export async function saveTask(task) {
+  await pushTaskToNote(task);
   const prev = await db.get('tasks', task.id);
   if (task.status === 'done' && prev?.status !== 'done') task.doneAt = Date.now();
   if (task.status !== 'done') delete task.doneAt;
@@ -291,6 +359,7 @@ export async function saveTask(task) {
 export async function deleteTask(id) {
   const task = await db.get('tasks', id);
   if (!task) return;
+  await pushTaskToNote(task, true);
   await db.put('tasks', { id, deleted: true, updatedAt: Date.now(), device: await deviceId() });
   changed('task', id);
 }
@@ -309,6 +378,19 @@ export async function moveNote(noteId, projectId, role = null) {
   raw.projectId = projectId;
   if (role) raw.role = role;
   else delete raw.role;
+  raw.updatedAt = Date.now();
+  raw.device = await deviceId();
+  await db.put('notes', raw);
+  changed('note', noteId);
+  if (!raw.locked) await syncNoteTasks(raw);
+}
+
+// Catégorie d'une note dans son projet (null = sans catégorie).
+export async function setNoteCategory(noteId, categoryId) {
+  const raw = await db.get('notes', noteId);
+  if (!raw) return;
+  if (categoryId) raw.categoryId = categoryId;
+  else delete raw.categoryId;
   raw.updatedAt = Date.now();
   raw.device = await deviceId();
   await db.put('notes', raw);

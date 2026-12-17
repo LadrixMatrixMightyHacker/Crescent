@@ -705,3 +705,49 @@ a.card:hover { border-color: var(--line-2); background: #121214; }
 }
 .backup-reminder span:not(.icon) { flex: 1; }
 .backup-reminder .icon { width: 18px; height: 18px; }
+
+/* ---------- 0.7 : barre d'outils compacte, en-tête de projet, catégories, dates des cases ---------- */
+.editor { container-type: inline-size; }
+.editor-bar .tools { min-width: 0; overflow: hidden; flex-wrap: nowrap; }
+.editor-bar .icon-btn { flex: none; }
+@container (max-width: 860px) {
+  .editor-bar .tool > span:not(.icon) { display: none; }
+  .editor-bar .tool { padding: 0 10px; }
+}
+@container (max-width: 560px) {
+  .editor-bar .tools .tool-sep { display: none; }
+  .editor-bar .tool { padding: 0 8px; }
+}
+
+.project-header { flex-direction: column; align-items: stretch; gap: 8px; }
+.project-head-row { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.project-header .project-title { flex: 1; min-width: 0; }
+.project-header h1 { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; line-height: 1.2; }
+.project-actions { justify-content: flex-end; flex-wrap: wrap; }
+
+.cat-head {
+  display: flex; align-items: center; justify-content: space-between; width: 100%;
+  margin: 14px 0 4px; padding: 4px 12px; color: var(--muted); font-size: 13px; font-weight: 600;
+  text-transform: uppercase; letter-spacing: 0.04em; text-align: left;
+}
+.cat-head .count { font-weight: 500; color: var(--faint); }
+button.cat-head:hover { color: var(--text); }
+.cat-empty { padding: 2px 12px 8px; }
+.cat-list { display: flex; flex-direction: column; gap: 6px; }
+.cat-item { display: flex; align-items: center; gap: 4px; padding: 6px 6px 6px 14px; border-radius: 12px; background: var(--bg); border: 1px solid var(--line); }
+.cat-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.cat-item .icon-btn[disabled] { opacity: 0.3; pointer-events: none; }
+
+.check-date {
+  flex: none; display: inline-flex; align-items: center; gap: 5px; height: 28px; margin-top: 1px; padding: 0 8px;
+  border-radius: 8px; color: var(--faint); font-size: 13px; opacity: 0; transition: opacity 0.15s;
+}
+.check-date .icon { width: 16px; height: 16px; }
+.block-check:hover .check-date, .block-check:focus-within .check-date, .check-date.set { opacity: 1; }
+.check-date.set { background: var(--panel-2); color: var(--muted); }
+.check-date.late { color: var(--late); background: rgba(240, 128, 111, 0.12); }
+.check-date:hover { color: var(--text); }
+.block-check.done .check-date.set { opacity: 0.5; }
+@media (hover: none) { .check-date { opacity: 0.6; } }
+.linked-note { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.linked-note .icon { width: 15px; height: 15px; }

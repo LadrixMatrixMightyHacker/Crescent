@@ -3,6 +3,7 @@ import { h, icon, debounce, formatSize, fullDate, compressImage, toast, confirmS
 import * as store from './store.js';
 import * as lock from './lock.js';
 import { copyNote, exportNotes, FORMATS, hasStructure, textToBlocks, numbering } from './export.js';
+import { dayLabel } from './tasks.js';
 
 const MAX_SYNC_SIZE = 50 * 1024 * 1024; // limite par fichier de l'offre gratuite de synchro
 
@@ -18,7 +19,7 @@ function autosize(ta) {
   ta.style.height = `${ta.scrollHeight}px`;
 }
 
-export function createEditor(note, { onBack, onDeleted, onChangeProject, onToProject, onAttach } = {}) {
+export function createEditor(note, { onBack, onDeleted, onChangeProject, onToProject, onAttach, onCategory } = {}) {
   let dirty = false;
   let lastFocus = null; // { id, start, end }
 
@@ -209,7 +210,9 @@ export function createEditor(note, { onBack, onDeleted, onChangeProject, onToPro
           touch();
         },
       }, icon('check'));
-      const row = h('div', { class: `block block-check ${b.checked ? 'done' : ''}` }, box, textArea(b, PLACEHOLDER.check));
+      const dateBtn = h('button', { class: 'check-date', type: 'button', title: 'Dates de début et de fin (en fait une tâche)', onclick: () => editDates(b, dateBtn) });
+      paintDate(b, dateBtn);
+      const row = h('div', { class: `block block-check ${b.checked ? 'done' : ''}` }, box, textArea(b, PLACEHOLDER.check), dateBtn);
       return row;
     }
     if (b.type === 'image') {
@@ -232,6 +235,59 @@ export function createEditor(note, { onBack, onDeleted, onChangeProject, onToPro
       );
     }
     return h('div', {});
+  }
+
+  function paintDate(b, btn) {
+    const set = b.start || b.due;
+    btn.classList.toggle('set', !!set);
+    let label = '';
+    if (set) {
+      const late = !b.checked && b.due && b.due < store.todayISO();
+      btn.classList.toggle('late', !!late);
+      label = b.start && b.due && b.start !== b.due ? `${dayLabel(b.start)} → ${dayLabel(b.due)}` : dayLabel(b.due || b.start);
+    }
+    btn.replaceChildren(icon('today'), ...(label ? [h('span', {}, label)] : []));
+  }
+
+  function editDates(b, btn) {
+    const start = h('input', { class: 'field', type: 'date', value: b.start || '' });
+    const due = h('input', { class: 'field', type: 'date', value: b.due || '' });
+    const err = h('p', { class: 'form-error', hidden: true });
+    const close = () => overlay.remove();
+    const apply = (s0, d0) => {
+      if (s0) b.start = s0; else delete b.start;
+      if (d0) b.due = d0; else delete b.due;
+      paintDate(b, btn);
+      touch();
+      close();
+    };
+    const overlay = h('div', { class: 'overlay', onclick: (e) => { if (e.target === overlay) close(); } },
+      h('form', {
+        class: 'sheet', role: 'dialog', 'aria-modal': 'true',
+        onsubmit: (e) => {
+          e.preventDefault();
+          if (start.value && due.value && start.value > due.value) { err.textContent = 'Le début est après la fin.'; err.hidden = false; return; }
+          apply(start.value, due.value);
+          if (start.value || due.value) toast('Visible aussi dans Tâches et dans le Gantt');
+        },
+      },
+      h('h2', {}, 'Dates'),
+      h('p', { class: 'muted' }, b.text.trim() ? `« ${b.text.trim()} »` : 'Cette case à cocher'),
+      h('div', { class: 'date-row' },
+        h('label', {}, h('span', { class: 'section-label' }, 'Début'), start),
+        h('label', {}, h('span', { class: 'section-label' }, 'Fin'), due),
+      ),
+      h('p', { class: 'muted small' }, note.projectId ? 'Les cases à cocher d’un projet sont des tâches : elles apparaissent dans Tâches et, avec des dates, dans le Gantt.' : 'Avec une date, cette case devient une tâche : elle apparaît dans Tâches, Aujourd’hui et le Gantt.'),
+      err,
+      h('div', { class: 'sheet-actions' },
+        b.start || b.due ? h('button', { class: 'btn btn-ghost danger-text', type: 'button', onclick: () => apply('', '') }, 'Retirer les dates') : null,
+        h('span', { class: 'grow' }),
+        h('button', { class: 'btn', type: 'button', onclick: close }, 'Annuler'),
+        h('button', { class: 'btn btn-primary', type: 'submit' }, 'Enregistrer'),
+      )),
+    );
+    document.body.append(overlay);
+    (b.start ? due : start).focus();
   }
 
   function removeButton(b) {
@@ -416,7 +472,7 @@ export function createEditor(note, { onBack, onDeleted, onChangeProject, onToPro
       return;
     }
     if (target && target.type === 'check' && dir < 0) return;
-    if (target && target.type === 'check') delete target.checked;
+    if (target && target.type === 'check') { delete target.checked; delete target.start; delete target.due; }
     if (target && target.type === 'check') target.type = 'text';
     setType(next, true);
   }
@@ -440,8 +496,12 @@ export function createEditor(note, { onBack, onDeleted, onChangeProject, onToPro
     if (!note.projectId) {
       items.push({ label: 'Transformer en projet', icon: 'projects', onClick: async () => { await save.flush(); onToProject?.(note); } });
       items.push({ label: 'Rattacher à un projet…', icon: 'attach', onClick: async () => { await save.flush(); onAttach?.(note); } });
-    } else if (note.role !== 'main') {
-      items.push({ label: 'Retirer du projet', icon: 'detach', onClick: detachFromProject });
+    } else {
+      items.push({ label: 'Catégorie…', icon: 'projects', onClick: async () => { await save.flush(); onCategory?.(note); } });
+      if (note.role !== 'main') {
+        items.push({ label: 'Changer de projet…', icon: 'attach', onClick: async () => { await save.flush(); onAttach?.(note); } });
+        items.push({ label: 'Retirer du projet', icon: 'detach', onClick: detachFromProject });
+      }
     }
     items.push(note.locked
       ? { label: 'Retirer le verrou', icon: 'unlock', onClick: () => setLocked(false) }

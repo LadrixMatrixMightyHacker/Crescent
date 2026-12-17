@@ -9,7 +9,7 @@ import * as sync from './sync.js';
 import { renderBoard, todayPanel, taskSheet, progressBar } from './tasks.js';
 import { renderGantt } from './gantt.js';
 
-export const APP_VERSION = '0.6.0';
+export const APP_VERSION = '0.7.0';
 
 const NAV = [
   { name: 'notes', label: 'Notes', icon: 'notes' },
@@ -251,11 +251,14 @@ async function renderNoteSpace({ id, project = null }) {
   let head;
   if (project) {
     head = h('header', { class: 'list-header project-header' },
-      h('a', { class: 'icon-btn back-projects', href: '#/projects', 'aria-label': 'Tous les projets' }, icon('back')),
-      projectTile(project, 'big'),
-      h('div', { class: 'project-title' }, h('h1', {}, project.name), h('div', { class: 'sub' }, countEl)),
-      h('div', { class: 'list-actions' },
+      h('div', { class: 'project-head-row' },
+        h('a', { class: 'icon-btn back-projects', href: '#/projects', 'aria-label': 'Tous les projets' }, icon('back')),
+        projectTile(project, 'big'),
+        h('div', { class: 'project-title' }, h('h1', { title: project.name }, project.name), h('div', { class: 'sub' }, countEl)),
+      ),
+      h('div', { class: 'list-actions project-actions' },
         h('a', { class: 'icon-btn', href: `#/tasks/${project.id}`, 'aria-label': 'Tâches du projet', title: 'Tâches du projet' }, icon('tasks')),
+        h('a', { class: 'icon-btn', href: `#/gantt/${project.id}`, 'aria-label': 'Gantt du projet', title: 'Gantt du projet' }, icon('gantt')),
         h('button', { class: 'icon-btn', 'aria-label': 'Modifier le projet', title: 'Nom, couleur et icône', onclick: () => editProject(project) }, icon('edit')),
         h('button', { class: 'icon-btn', 'aria-label': 'Plus d’actions sur le projet', title: 'Plus d’actions', onclick: (e) => projectMenu(e.currentTarget, project) }, icon('more')),
         h('button', { class: 'icon-btn', 'aria-label': 'Sélectionner des notes', title: 'Sélectionner (exporter ou supprimer)', onclick: () => setSelecting(true) }, icon('select')),
@@ -316,9 +319,138 @@ async function refreshList() {
   const empty = notesState.projectId
     ? 'Aucune note dans ce projet. Appuie sur + pour en écrire une.'
     : 'Aucune note. Appuie sur + pour commencer.';
-  notesState.list.replaceChildren(...(notes.length ? notes.map((n) => noteRow(n, n.id === activeId)) : [
+  let rows = notes.map((n) => noteRow(n, n.id === activeId));
+  const cats = notesState.project?.categories || [];
+  if (cats.length && notes.length) {
+    // Notes rangées par catégorie : la note principale en tête, puis chaque catégorie.
+    rows = [];
+    const known = new Set(cats.map((c) => c.id));
+    const main = notes.filter((n) => n.role === 'main');
+    const loose = notes.filter((n) => n.role !== 'main' && !known.has(n.categoryId));
+    rows.push(...main.map((n) => noteRow(n, n.id === activeId)));
+    for (const c of cats) {
+      const inCat = notes.filter((n) => n.role !== 'main' && n.categoryId === c.id);
+      rows.push(h('button', { class: 'cat-head', onclick: () => manageCategories(notesState.project) }, h('span', {}, c.name), h('span', { class: 'count' }, String(inCat.length))));
+      rows.push(...(inCat.length ? inCat.map((n) => noteRow(n, n.id === activeId)) : [h('p', { class: 'muted small cat-empty' }, 'Aucune note. Menu ⋯ d’une note > Catégorie.')]));
+    }
+    if (loose.length) {
+      rows.push(h('div', { class: 'cat-head plain' }, h('span', {}, 'Sans catégorie'), h('span', { class: 'count' }, String(loose.length))));
+      rows.push(...loose.map((n) => noteRow(n, n.id === activeId)));
+    }
+  }
+  notesState.list.replaceChildren(...(notes.length ? rows : [
     h('p', { class: 'muted empty-list' }, notesState.query ? 'Aucune note ne correspond.' : empty),
   ]));
+}
+
+/* ----- Catégories d'un projet ----- */
+
+async function chooseCategory(note) {
+  const project = await store.getProject(note.projectId);
+  if (!project) return;
+  const cats = project.categories || [];
+  const key = await choiceSheet({
+    title: 'Ranger dans quelle catégorie ?',
+    message: cats.length ? null : 'Ce projet n’a pas encore de catégorie : crée la première.',
+    options: [
+      ...cats.map((c) => ({ key: c.id, label: c.name, icon: note.categoryId === c.id ? 'check' : 'projects' })),
+      { key: '__none', label: 'Sans catégorie', icon: note.categoryId ? 'close' : 'check' },
+      { key: '__new', label: 'Nouvelle catégorie…', icon: 'plus' },
+    ],
+  });
+  if (!key) return;
+  let catId = key === '__none' ? null : key;
+  if (key === '__new') {
+    const name = await promptSheet('Nouvelle catégorie', 'Par exemple : Reviews, Prompts, Devis…');
+    if (!name) return;
+    catId = store.uid();
+    project.categories = [...cats, { id: catId, name }];
+    await store.saveProject(project);
+    if (notesState?.project?.id === project.id) notesState.project = project;
+  }
+  note.categoryId = catId || undefined;
+  if (!catId) delete note.categoryId;
+  await store.setNoteCategory(note.id, catId);
+  toast(catId ? `Rangée dans « ${project.categories.find((c) => c.id === catId).name} »` : 'Note sans catégorie');
+  refreshList();
+}
+
+function promptSheet(title, placeholder, value = '') {
+  return new Promise((resolve) => {
+    const input = h('input', { class: 'field', placeholder, value });
+    const close = (v) => { overlay.remove(); resolve(v); };
+    const overlay = h('div', { class: 'overlay', onclick: (e) => { if (e.target === overlay) close(null); } },
+      h('form', { class: 'sheet', role: 'dialog', 'aria-modal': 'true', onsubmit: (e) => { e.preventDefault(); close(input.value.trim() || null); } },
+        h('h2', {}, title), input,
+        h('div', { class: 'sheet-actions' },
+          h('button', { class: 'btn', type: 'button', onclick: () => close(null) }, 'Annuler'),
+          h('button', { class: 'btn btn-primary', type: 'submit' }, 'OK'),
+        ),
+      ),
+    );
+    document.body.append(overlay);
+    input.focus();
+    input.select();
+  });
+}
+
+function manageCategories(project) {
+  const listEl = h('div', { class: 'cat-list' });
+  const paint = () => {
+    const cats = project.categories || [];
+    listEl.replaceChildren(...(cats.length ? cats.map((c, i) => h('div', { class: 'cat-item' },
+      h('span', { class: 'cat-name' }, c.name),
+      h('button', { class: 'icon-btn', title: 'Monter', 'aria-label': 'Monter', disabled: i === 0, onclick: () => move(i, -1) }, icon('up')),
+      h('button', { class: 'icon-btn', title: 'Renommer', 'aria-label': 'Renommer', onclick: () => rename(c) }, icon('edit')),
+      h('button', { class: 'icon-btn', title: 'Supprimer', 'aria-label': 'Supprimer', onclick: () => remove(c) }, icon('trash')),
+    )) : [h('p', { class: 'muted' }, 'Aucune catégorie pour l’instant.')]));
+  };
+  const persist = async () => {
+    await store.saveProject(project);
+    if (notesState?.project?.id === project.id) notesState.project = project;
+    paint();
+    refreshList();
+  };
+  const add = async () => {
+    const name = await promptSheet('Nouvelle catégorie', 'Par exemple : Reviews, Prompts, Devis…');
+    if (!name) return;
+    project.categories = [...(project.categories || []), { id: store.uid(), name }];
+    await persist();
+  };
+  const rename = async (c) => {
+    const name = await promptSheet('Renommer la catégorie', '', c.name);
+    if (!name) return;
+    c.name = name;
+    await persist();
+  };
+  const move = async (i, d) => {
+    const cats = [...project.categories];
+    [cats[i + d], cats[i]] = [cats[i], cats[i + d]];
+    project.categories = cats;
+    await persist();
+  };
+  const remove = async (c) => {
+    const ok = await confirmSheet({ title: `Supprimer « ${c.name} » ?`, message: 'Les notes de cette catégorie restent dans le projet, sans catégorie.', confirm: 'Supprimer', danger: true });
+    if (!ok) return;
+    project.categories = project.categories.filter((x) => x.id !== c.id);
+    for (const n of await store.listNotes({ projectId: project.id })) if (n.categoryId === c.id) await store.setNoteCategory(n.id, null);
+    await persist();
+  };
+  const close = () => overlay.remove();
+  const overlay = h('div', { class: 'overlay', onclick: (e) => { if (e.target === overlay) close(); } },
+    h('div', { class: 'sheet wide', role: 'dialog', 'aria-modal': 'true' },
+      h('h2', {}, `Catégories de « ${project.name} »`),
+      h('p', { class: 'muted' }, 'Elles regroupent les notes du projet. Pour ranger une note : son menu ⋯ > Catégorie.'),
+      listEl,
+      h('div', { class: 'sheet-actions' },
+        h('button', { class: 'btn', onclick: add }, icon('plus'), 'Nouvelle catégorie'),
+        h('span', { class: 'grow' }),
+        h('button', { class: 'btn btn-primary', onclick: close }, 'Fermer'),
+      ),
+    ),
+  );
+  document.body.append(overlay);
+  paint();
 }
 
 function noteRow(note, active) {
@@ -389,6 +521,7 @@ async function openNote(id) {
     onChangeProject: (n) => { location.hash = `#/notes/${n.id}`; },
     onToProject: (n) => convertToProject(n),
     onAttach: (n) => attachToProject(n),
+    onCategory: (n) => chooseCategory(n),
   });
   pane.replaceChildren(editor.el);
   editor.focusStart();
@@ -596,13 +729,14 @@ async function attachToProject(note) {
     return;
   }
   const pid = await choiceSheet({
-    title: 'Rattacher à quel projet ?',
+    title: note.projectId ? 'Déplacer vers quel projet ?' : 'Rattacher à quel projet ?',
     message: 'La note quittera la liste Notes et n’apparaîtra plus que dans ce projet.',
-    options: projects.map((p) => ({ key: p.id, label: p.name, iconEl: projectTile(p) })),
+    options: projects.filter((p) => p.id !== note.projectId).map((p) => ({ key: p.id, label: p.name, iconEl: projectTile(p) })),
   });
   if (!pid) return;
   note.projectId = pid;
   delete note.role;
+  delete note.categoryId;
   await store.saveNote(note);
   toast('Note rattachée au projet');
   location.hash = `#/projects/${pid}/${note.id}`;
@@ -649,6 +783,7 @@ function pickNotesSheet(notes, title) {
 function projectMenu(anchor, project) {
   openMenu(anchor, [
     { label: 'Rattacher des notes existantes…', icon: 'attach', onClick: () => attachExisting(project) },
+    { label: 'Catégories…', icon: 'projects', onClick: () => manageCategories(project) },
     { label: 'Modifier nom, couleur et icône', icon: 'edit', onClick: () => editProject(project) },
     { label: 'Exporter les notes du projet…', icon: 'export', onClick: async () => {
       const notes = await store.listNotes({ projectId: project.id });

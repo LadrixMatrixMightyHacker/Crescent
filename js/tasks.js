@@ -91,6 +91,7 @@ function taskCard(task, projects, { onChange, showProject = true, draggable = fa
       task.milestone ? h('span', { class: 'chip', title: 'Jalon' }, '◆ Jalon') : null,
       dateChip(task),
       task.notes ? h('span', { class: 'chip', title: 'Description' }, icon('text')) : null,
+      task.noteId ? h('span', { class: 'chip', title: 'Case à cocher d’une note' }, icon('notes')) : null,
     ),
   ),
   draggable && !done ? h('button', { class: 'task-next', title: `Passer à « ${statusLabel(NEXT[task.status])} »`, 'aria-label': `Passer à ${statusLabel(NEXT[task.status])}`, onclick: advance }, icon('back')) : null,
@@ -116,7 +117,7 @@ export function taskSheet(task = null, defaults = {}) {
     const projects = await store.listProjects();
 
     const title = h('input', { class: 'field task-title-input', placeholder: 'Titre de la tâche', value: t.title || '' });
-    const project = h('select', { class: 'field' },
+    const project = h('select', { class: 'field', disabled: !!t.noteId },
       h('option', { value: '' }, 'Sans projet'),
       ...projects.map((p) => h('option', { value: p.id, selected: p.id === t.projectId }, p.name)));
     let status = t.status;
@@ -151,7 +152,7 @@ export function taskSheet(task = null, defaults = {}) {
       close(true);
     };
     const remove = async () => {
-      const ok = await confirmSheet({ title: 'Supprimer cette tâche ?', message: `« ${task.title} » sera supprimée sur tous tes appareils.`, confirm: 'Supprimer', danger: true });
+      const ok = await confirmSheet({ title: 'Supprimer cette tâche ?', message: task.noteId ? `« ${task.title} » sera supprimée, ainsi que sa case à cocher dans la note.` : `« ${task.title} » sera supprimée sur tous tes appareils.`, confirm: 'Supprimer', danger: true });
       if (!ok) return;
       await store.deleteTask(task.id);
       toast('Tâche supprimée');
@@ -164,6 +165,8 @@ export function taskSheet(task = null, defaults = {}) {
         title,
         h('div', { class: 'section-label' }, 'Statut'), seg,
         h('div', { class: 'section-label' }, 'Projet'), project,
+        t.noteId ? h('p', { class: 'muted small linked-note' }, icon('notes'), 'Case à cocher d’une note : le titre, la case et les dates restent liés. ',
+          h('a', { class: 'link', href: t.projectId ? `#/projects/${t.projectId}/${t.noteId}` : `#/notes/${t.noteId}`, onclick: () => close(false) }, 'Ouvrir la note')) : null,
         h('div', { class: 'date-row' },
           h('label', {}, h('span', { class: 'section-label' }, 'Début'), start),
           h('label', {}, h('span', { class: 'section-label' }, 'Échéance'), due),
