@@ -2,6 +2,7 @@
 import * as store from './store.js';
 import { toast } from './util.js';
 import * as lock from './lock.js';
+import * as db from './db.js';
 
 const HEADING_MD = { h1: '## ', h2: '### ', h3: '#### ' };
 
@@ -377,21 +378,127 @@ export async function exportNotes(notes, format, { archiveName } = {}) {
   }
 }
 
-// Sauvegarde complète : toutes les notes en Markdown + les données brutes pour restaurer.
+// Sauvegarde complète : toutes les notes lisibles en Markdown, plus une copie
+// exacte des données (notes, projets, tâches, photos, fichiers) pour pouvoir
+// tout restaurer avec « Restaurer une sauvegarde ».
 export async function exportEverything() {
   const busy = toast('Préparation de la sauvegarde…', { duration: 0 });
   try {
-    const notes = await store.listNotes({ all: true });
-    const projects = await store.listProjects();
-    const tasks = await store.listTasks();
-    const entries = await buildEntries(notes, 'md', true);
-    const raw = { app: 'Crescent', version: 3, exportedAt: new Date().toISOString(), projects, tasks, notes };
+    const clean = (r) => { const { syncedAt, blob, uploaded, needsBlob, ...rest } = r; return rest; };
+    const alive = (list) => list.filter((r) => !r.deleted).map(clean);
+    const notes = alive(await db.getAll('notes'));
+    const projects = alive(await db.getAll('projects'));
+    const tasks = alive(await db.getAll('tasks'));
+    const fileRecs = (await db.getAll('files')).filter((f) => !f.deleted);
+    const lockMeta = await db.get('meta', 'lock');
+    // Les notes verrouillées restent chiffrées dans la sauvegarde (pas de copie lisible).
+    const entries = await buildEntries(notes.filter((n) => !n.locked), 'md', true);
+    const files = [];
+    for (const f of fileRecs) {
+      files.push(clean(f));
+      if (f.blob) entries.push({ name: `donnees/fichiers/${f.id}`, data: f.blob });
+    }
+    const raw = {
+      app: 'Crescent', version: 4, exportedAt: new Date().toISOString(),
+      projects, tasks, notes, files, lock: lockMeta ? clean(lockMeta) : null,
+    };
     entries.push({ name: 'crescent-donnees.json', data: JSON.stringify(raw, null, 2) });
     await saveBlob(await makeZip(entries), `Crescent - sauvegarde - ${today()}.zip`);
+    await db.put('meta', { key: 'lastBackup', value: Date.now() });
   } catch (err) {
     console.error(err);
     toast('La sauvegarde n’a pas pu se faire.', { duration: 6000 });
   } finally {
     busy.remove();
   }
+}
+
+export async function lastBackup() {
+  return (await db.get('meta', 'lastBackup'))?.value || 0;
+}
+
+/* ---------- Restauration ---------- */
+
+// Lecture d'une archive .zip (rangée telle quelle ou compressée).
+async function readZip(blob) {
+  const buf = new Uint8Array(await blob.arrayBuffer());
+  const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  let e = buf.length - 22;
+  while (e >= 0 && dv.getUint32(e, true) !== 0x06054b50) e -= 1;
+  if (e < 0) throw new Error('Ce fichier n’est pas une archive .zip.');
+  const count = dv.getUint16(e + 10, true);
+  let p = dv.getUint32(e + 16, true);
+  const out = new Map();
+  const utf8 = new TextDecoder();
+  for (let i = 0; i < count; i++) {
+    if (dv.getUint32(p, true) !== 0x02014b50) break;
+    const method = dv.getUint16(p + 10, true);
+    const csize = dv.getUint32(p + 20, true);
+    const nlen = dv.getUint16(p + 28, true);
+    const xlen = dv.getUint16(p + 30, true);
+    const clen = dv.getUint16(p + 32, true);
+    const off = dv.getUint32(p + 42, true);
+    const name = utf8.decode(buf.subarray(p + 46, p + 46 + nlen));
+    p += 46 + nlen + xlen + clen;
+    const start = off + 30 + dv.getUint16(off + 26, true) + dv.getUint16(off + 28, true);
+    out.set(name, { method, data: buf.subarray(start, start + csize) });
+  }
+  return out;
+}
+
+async function unzipEntry(entry) {
+  if (entry.method === 0) return entry.data;
+  if (entry.method === 8 && typeof DecompressionStream !== 'undefined') {
+    const stream = new Blob([entry.data]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+    return new Uint8Array(await new Response(stream).arrayBuffer());
+  }
+  throw new Error('Format de compression non pris en charge.');
+}
+
+// Restaure une sauvegarde : chaque élément est repris s'il est absent ou plus
+// récent que celui de l'appareil. Rien de plus récent n'est écrasé.
+export async function restoreBackup(file) {
+  let data;
+  let zip = null;
+  if (/\.json$/i.test(file.name) || file.type === 'application/json') {
+    data = JSON.parse(await file.text());
+  } else {
+    zip = await readZip(file);
+    const json = zip.get('crescent-donnees.json');
+    if (!json) throw new Error('Cette archive ne contient pas de données Crescent (fichier crescent-donnees.json absent).');
+    data = JSON.parse(new TextDecoder().decode(await unzipEntry(json)));
+  }
+  if (data?.app !== 'Crescent' || !Array.isArray(data.notes)) throw new Error('Ce fichier ne vient pas de Crescent.');
+
+  const counts = { notes: 0, projects: 0, tasks: 0, files: 0, same: 0, lockedSkipped: 0 };
+  const localLock = await db.get('meta', 'lock');
+  let sameLock = true;
+  if (data.lock) {
+    if (!localLock) await db.put('meta', { ...data.lock, key: 'lock', syncedAt: 0 });
+    else sameLock = localLock.salt === data.lock.salt;
+  }
+  const take = async (storeName, rec, kind) => {
+    const cur = await db.get(storeName, rec.id);
+    if (cur && !cur.deleted && (cur.updatedAt || 0) >= (rec.updatedAt || 0)) { counts.same += 1; return false; }
+    await db.put(storeName, { ...rec, syncedAt: 0 });
+    counts[kind] += 1;
+    return true;
+  };
+  for (const p of data.projects || []) await take('projects', p, 'projects');
+  for (const t of data.tasks || []) await take('tasks', t, 'tasks');
+  for (const n of data.notes) {
+    if (n.locked && n.sealed && !sameLock) { counts.lockedSkipped += 1; continue; }
+    await take('notes', n, 'notes');
+  }
+  for (const f of data.files || []) {
+    const entry = zip?.get(`donnees/fichiers/${f.id}`);
+    const cur = await db.get('files', f.id);
+    if (cur?.blob && (cur.updatedAt || 0) >= (f.updatedAt || 0)) { counts.same += 1; continue; }
+    if (!entry) continue;
+    const bytes = await unzipEntry(entry);
+    await db.put('files', { ...f, blob: new Blob([bytes], { type: f.sealed ? 'application/octet-stream' : f.mime }), uploaded: false, needsBlob: false, syncedAt: 0 });
+    counts.files += 1;
+  }
+  store.changed('restore', null);
+  return counts;
 }

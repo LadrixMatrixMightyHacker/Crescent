@@ -1,6 +1,6 @@
 // Crescent : structure de l'application, navigation et écrans.
 import { h, icon, longDate, shortDate, formatSize, debounce, toast, choiceSheet, confirmSheet, passwordSheet, openMenu } from './util.js';
-import { exportNotes, exportEverything, FORMATS } from './export.js';
+import { exportNotes, exportEverything, FORMATS, restoreBackup, lastBackup } from './export.js';
 import * as store from './store.js';
 import * as lock from './lock.js';
 import { createEditor } from './editor.js';
@@ -9,7 +9,7 @@ import * as sync from './sync.js';
 import { renderBoard, todayPanel, taskSheet, progressBar } from './tasks.js';
 import { renderGantt } from './gantt.js';
 
-export const APP_VERSION = '0.5.0';
+export const APP_VERSION = '0.6.0';
 
 const NAV = [
   { name: 'notes', label: 'Notes', icon: 'notes' },
@@ -189,8 +189,13 @@ async function renderToday() {
   ]);
 
   const recent = notes.slice(0, 4);
+  const saved = await lastBackup();
+  const remind = notes.length >= 3 && Date.now() - saved > 30 * 86400000;
   const page = h('div', { class: 'page' },
     header,
+    remind ? h('a', { class: 'backup-reminder', href: '#/settings' }, icon('export'),
+      h('span', {}, saved ? 'Ta dernière sauvegarde date de plus d’un mois.' : 'Tu n’as pas encore fait de sauvegarde.'),
+      h('strong', {}, 'Sauvegarder')) : null,
     h('div', { class: 'today-grid' },
       await todayPanel(() => { if (view === 'today') renderToday(); }),
       h('section', { class: 'recent' },
@@ -736,6 +741,8 @@ async function askPersistence() {
 }
 
 async function renderSettings() {
+  const lastSaved = await lastBackup();
+  const backupAge = lastSaved ? (Date.now() - lastSaved) / 86400000 : 999;
   let persisted = false;
   let estimate = null;
   try {
@@ -794,13 +801,51 @@ async function renderSettings() {
         ),
     ),
     h('section', { class: 'panel settings' },
-      h('h2', {}, 'Exporter mes notes'),
-      h('p', { class: 'muted' }, 'Une archive .zip avec toutes tes notes en Markdown, leurs photos et fichiers, et une copie brute des données.'),
-      h('button', { class: 'btn', onclick: exportEverything }, icon('export'), 'Tout exporter'),
-      h('p', { class: 'muted small' }, 'Pour exporter seulement certaines notes, utilise le bouton de sélection dans la liste des notes, le menu ⋯ d’une note ou celui d’un projet.'),
+      h('h2', {}, 'Sauvegarde'),
+      h('p', { class: 'muted' }, 'Une archive .zip avec tes notes lisibles en Markdown, leurs photos et fichiers, et une copie exacte de tes notes, projets et tâches. Les notes verrouillées y restent chiffrées. Garde-la sur une clé USB ou un autre disque.'),
+      h('p', { class: backupAge > 30 ? 'warn-text' : 'muted small' }, lastSaved ? `Dernière sauvegarde : ${longDate(new Date(lastSaved)).toLowerCase()}.` : 'Aucune sauvegarde faite depuis cet appareil.'),
+      h('div', { class: 'row' },
+        h('button', { class: 'btn btn-primary', onclick: async () => { await exportEverything(); renderSettings(); } }, icon('export'), 'Tout sauvegarder'),
+        h('button', { class: 'btn', onclick: pickRestore }, icon('download'), 'Restaurer une sauvegarde…'),
+      ),
+      h('p', { class: 'muted small' }, 'La restauration ajoute ce qui manque et reprend les versions plus récentes. Elle n’écrase jamais une note plus récente que celle de la sauvegarde. Pour exporter seulement certaines notes, utilise la sélection dans la liste, le menu ⋯ d’une note ou celui d’un projet.'),
     ),
   ));
   sync.renderSettingsSection(syncSection, () => { if (view === 'settings') renderSettings(); });
+}
+
+function pickRestore() {
+  const input = h('input', { type: 'file', accept: '.zip,.json,application/zip,application/json' });
+  input.addEventListener('change', async () => {
+    const file = input.files?.[0];
+    if (!file) return;
+    const ok = await confirmSheet({
+      title: 'Restaurer cette sauvegarde ?',
+      message: `« ${file.name} » : ce qui manque sur cet appareil est ajouté, et les versions plus récentes que les tiennes sont reprises. Rien de plus récent n’est écrasé.`,
+      confirm: 'Restaurer',
+    });
+    if (!ok) return;
+    const busy = toast('Restauration…', { duration: 0 });
+    try {
+      if (await sync.ready()) await sync.syncNow();
+      const c = await restoreBackup(file);
+      const parts = [];
+      if (c.notes) parts.push(`${c.notes} note${c.notes > 1 ? 's' : ''}`);
+      if (c.projects) parts.push(`${c.projects} projet${c.projects > 1 ? 's' : ''}`);
+      if (c.tasks) parts.push(`${c.tasks} tâche${c.tasks > 1 ? 's' : ''}`);
+      if (c.files) parts.push(`${c.files} photo${c.files > 1 ? 's' : ''} ou fichier${c.files > 1 ? 's' : ''}`);
+      let msg = parts.length ? `Restauré : ${parts.join(', ')}.` : 'Rien à restaurer : cet appareil est déjà à jour.';
+      if (c.lockedSkipped) msg += ` ${c.lockedSkipped} note${c.lockedSkipped > 1 ? 's verrouillées ignorées' : ' verrouillée ignorée'} (autre mot de passe de verrou).`;
+      toast(msg, { duration: 7000 });
+      sync.syncNow();
+    } catch (err) {
+      console.error(err);
+      toast(err.message || 'La restauration n’a pas pu se faire.', { duration: 7000 });
+    } finally {
+      busy.remove();
+    }
+  });
+  input.click();
 }
 
 /* ---------- Mises à jour en direct ---------- */
