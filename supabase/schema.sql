@@ -66,5 +66,5 @@ create policy "files_delete_own" on storage.objects for delete to authenticated
 
 -- Petite fonction appelée chaque jour par GitHub pour éviter la mise en pause du projet gratuit.
 create or replace function public.keep_alive() returns text
-language sql security definer set search_path = '' as $$ select 'ok'::text $$;
+language sql security invoker set search_path = '' as $$ select 'ok'::text $$;
 grant execute on function public.keep_alive() to anon;

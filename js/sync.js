@@ -82,7 +82,7 @@ export async function signIn(email, password) {
 export async function signUp(email, password) {
   const j = await auth('signup', { email, password });
   if (!j.access_token) {
-    throw new Error('Compte créé, mais Supabase demande de confirmer l’adresse : désactive « Confirm email » dans Supabase, ou clique le lien reçu par e-mail, puis connecte-toi.');
+    throw new Error('Compte créé. Ouvre l’e-mail de Supabase et clique sur le lien de confirmation (si la page qui s’ouvre affiche une erreur, ce n’est pas grave), puis reviens ici et clique « Se connecter ».');
   }
   return saveSession(j);
 }
