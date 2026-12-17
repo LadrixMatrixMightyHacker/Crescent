@@ -603,7 +603,7 @@ a.card:hover { border-color: var(--line-2); background: #121214; }
   .board-tabs, .board-tabs.segmented { display: flex; margin-bottom: 12px; }
   .board { grid-template-columns: 1fr; }
   .board .col { display: none; padding: 0; background: none; border: 0; min-height: 0; }
-  .board[data-col='todo'] .col-todo, .board[data-col='doing'] .col-doing, .board[data-col='done'] .col-done { display: block; }
+  .board .col.show { display: block; }
   .board .col-head { display: none; }
   .filter-bar { flex-wrap: nowrap; overflow-x: auto; margin: 0 -16px 14px; padding: 0 16px; scrollbar-width: none; }
   .filter { flex: none; }
@@ -751,3 +751,29 @@ button.cat-head:hover { color: var(--text); }
 @media (hover: none) { .check-date { opacity: 0.6; } }
 .linked-note { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .linked-note .icon { width: 15px; height: 15px; }
+
+/* ---------- 0.8 ---------- */
+.search-row { display: flex; align-items: center; gap: 4px; margin: 0 4px 12px 0; }
+.search-row .search { flex: 1; margin: 0; }
+.search-row .back-projects { margin-left: 0; flex: none; }
+.notes-list-pane .backup-reminder { margin: 0 4px 12px; }
+.board.many { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(280px, 1fr); overflow-x: auto; padding-bottom: 8px; }
+.board-summary { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin: 0 0 14px; }
+.board-summary .progress-line { margin: 0; flex: 1; min-width: 220px; }
+.mode-bar { width: 280px; }
+.mode-bar button { height: 30px; }
+.board-tabs.scroll { overflow-x: auto; scrollbar-width: none; }
+.board-tabs.scroll button { flex: none; padding: 0 14px; }
+@media (max-width: 899px) {
+  .board.many { grid-auto-flow: row; grid-auto-columns: auto; grid-template-columns: 1fr; overflow: visible; }
+  .mode-bar { width: 100%; }
+}
+.stack-tight { display: flex; flex-direction: column; gap: 6px; }
+.stack-tight[hidden] { display: none; }
+.block-heading.is-milestone { display: flex; align-items: baseline; gap: 10px; }
+.block-heading.is-milestone .block-input { flex: 1; }
+.block-heading .check-date { align-self: center; }
+.block-heading:hover .check-date, .block-heading:focus-within .check-date { opacity: 1; }
+.ms-diamond { font-size: 12px; line-height: 1; }
+.ms-date.set .ms-diamond { color: var(--today); }
+.block-heading.ms-done .ms-date { color: var(--done); }

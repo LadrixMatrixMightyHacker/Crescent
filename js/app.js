@@ -6,14 +6,13 @@ import * as lock from './lock.js';
 import { createEditor } from './editor.js';
 import { PROJECT_ICONS, projectIconSVG } from './projicons.js';
 import * as sync from './sync.js';
-import { renderBoard, todayPanel, taskSheet, progressBar } from './tasks.js';
+import { renderBoard, taskSheet, progressBar } from './tasks.js';
 import { renderGantt } from './gantt.js';
 
-export const APP_VERSION = '0.7.0';
+export const APP_VERSION = '0.8.0';
 
 const NAV = [
   { name: 'notes', label: 'Notes', icon: 'notes' },
-  { name: 'today', label: 'Aujourd’hui', icon: 'today' },
   { name: 'tasks', label: 'Tâches', icon: 'tasks' },
   { name: 'projects', label: 'Projets', icon: 'projects' },
   { name: 'gantt', label: 'Gantt', icon: 'gantt' },
@@ -108,7 +107,7 @@ async function route() {
   if (name === 'notes') return renderNotes(id);
   if (name === 'projects' && projectId) return renderProject(projectId, id);
   notesState = null;
-  if (name === 'today') return renderToday();
+  if (name === 'today') { location.replace('#/notes'); return; }
   if (name === 'projects') return renderProjects();
   if (name === 'settings') return renderSettings();
   if (name === 'tasks') return renderTasks(id);
@@ -168,49 +167,6 @@ function chips(note) {
   ];
 }
 
-function noteCard(note) {
-  const excerpt = store.noteExcerpt(note);
-  return h('a', { class: 'card note-card', href: `#/notes/${note.id}` },
-    h('h3', {}, store.noteTitle(note)),
-    excerpt ? h('p', { class: 'muted clamp' }, excerpt) : null,
-    h('div', { class: 'card-foot' }, h('span', { class: 'muted small' }, shortDate(note.updatedAt)), ...chips(note)),
-  );
-}
-
-/* ---------- Écran Aujourd’hui ---------- */
-
-async function renderToday() {
-  const notes = await store.listNotes();
-  const header = pageHeader('Aujourd’hui', longDate(), [
-    h('div', { class: 'wide-only' }, searchBox((q) => { pendingSearch = q; location.hash = '#/notes'; })),
-    h('a', { class: 'icon-btn narrow-only', href: '#/notes', 'aria-label': 'Rechercher', onclick: () => { pendingSearch = ''; } }, icon('search')),
-    h('a', { class: 'icon-btn narrow-only', href: '#/settings', 'aria-label': 'Réglages' }, icon('gear')),
-    h('button', { class: 'btn btn-primary wide-only', onclick: () => newNote() }, icon('plus'), 'Nouvelle note'),
-  ]);
-
-  const recent = notes.slice(0, 4);
-  const saved = await lastBackup();
-  const remind = notes.length >= 3 && Date.now() - saved > 30 * 86400000;
-  const page = h('div', { class: 'page' },
-    header,
-    remind ? h('a', { class: 'backup-reminder', href: '#/settings' }, icon('export'),
-      h('span', {}, saved ? 'Ta dernière sauvegarde date de plus d’un mois.' : 'Tu n’as pas encore fait de sauvegarde.'),
-      h('strong', {}, 'Sauvegarder')) : null,
-    h('div', { class: 'today-grid' },
-      await todayPanel(() => { if (view === 'today') renderToday(); }),
-      h('section', { class: 'recent' },
-        h('div', { class: 'panel-head plain' }, h('h2', {}, 'Notes récentes'), h('a', { href: '#/notes', class: 'link' }, 'Tout voir')),
-        recent.length
-          ? h('div', { class: 'cards' }, ...recent.map(noteCard))
-          : h('div', { class: 'card empty' },
-            h('p', {}, 'Aucune note pour l’instant.'),
-            h('button', { class: 'btn btn-primary', onclick: () => newNote() }, icon('plus'), 'Créer ma première note'),
-          ),
-      ),
-    ),
-  );
-  main.replaceChildren(page);
-}
 
 /* ---------- Liste de notes + éditeur (Notes et page d’un projet) ---------- */
 
@@ -252,7 +208,6 @@ async function renderNoteSpace({ id, project = null }) {
   if (project) {
     head = h('header', { class: 'list-header project-header' },
       h('div', { class: 'project-head-row' },
-        h('a', { class: 'icon-btn back-projects', href: '#/projects', 'aria-label': 'Tous les projets' }, icon('back')),
         projectTile(project, 'big'),
         h('div', { class: 'project-title' }, h('h1', { title: project.name }, project.name), h('div', { class: 'sub' }, countEl)),
       ),
@@ -280,7 +235,12 @@ async function renderNoteSpace({ id, project = null }) {
   }
 
   const view_ = h('div', { class: `notes-view ${project ? 'in-project' : ''}` },
-    h('section', { class: 'notes-list-pane' }, head, search, list, selectBar),
+    h('section', { class: 'notes-list-pane' }, head,
+      project
+        ? h('div', { class: 'search-row' }, h('a', { class: 'icon-btn back-projects', href: '#/projects', 'aria-label': 'Tous les projets', title: 'Tous les projets' }, icon('back')), search)
+        : search,
+      project ? null : await backupReminder(),
+      list, selectBar),
     editorPane,
   );
   notesState = {
@@ -341,6 +301,16 @@ async function refreshList() {
   notesState.list.replaceChildren(...(notes.length ? rows : [
     h('p', { class: 'muted empty-list' }, notesState.query ? 'Aucune note ne correspond.' : empty),
   ]));
+}
+
+// Rappel discret de sauvegarde, en haut de la liste des notes.
+async function backupReminder() {
+  const notes = await store.listNotes({ all: true });
+  const saved = await lastBackup();
+  if (notes.length < 3 || Date.now() - saved < 30 * 86400000) return null;
+  return h('a', { class: 'backup-reminder', href: '#/settings' }, icon('export'),
+    h('span', {}, saved ? 'Dernière sauvegarde il y a plus d’un mois.' : 'Pas encore de sauvegarde.'),
+    h('strong', {}, 'Sauvegarder'));
 }
 
 /* ----- Catégories d'un projet ----- */
@@ -829,7 +799,7 @@ async function renderTasks(id) {
   await renderBoard(main, {
     filter,
     onFilter: (f) => { location.hash = f === undefined ? '#/tasks' : `#/tasks/${f === null ? 'none' : f}`; },
-    header: (onNew) => pageHeader('Tâches', 'À faire, en cours, fait', [
+    header: (onNew) => pageHeader('Tâches', 'Par projet, par catégorie ou par statut', [
       filter ? h('a', { class: 'btn wide-only', href: `#/projects/${filter}` }, icon('notes'), 'Notes du projet') : null,
       h('a', { class: 'icon-btn narrow-only', href: '#/settings', 'aria-label': 'Réglages' }, icon('gear')),
       h('button', { class: 'btn btn-primary wide-only', onclick: onNew }, icon('plus'), 'Nouvelle tâche'),
@@ -990,7 +960,6 @@ const onDataChange = debounce(async () => {
   notesCount.textContent = notes.length ? String(notes.length) : '';
   renderSidebarProjects();
   if (notesState) refreshList();
-  else if (view === 'today') renderToday();
   else if (view === 'projects') renderProjects();
 }, 250);
 

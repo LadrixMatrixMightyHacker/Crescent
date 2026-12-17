@@ -290,10 +290,24 @@ function isTaskBlock(note, b) {
   return b.type === 'check' && b.text.trim() && (note.projectId || b.start || b.due);
 }
 
+// Titres de niveau 1 de la note principale d'un projet = jalons.
+function isMilestoneBlock(note, b) {
+  return b.type === 'h1' && b.text.trim() && note.projectId && note.role === 'main';
+}
+const milestoneId = (blockId) => `ms-${blockId}`;
+
 export async function syncNoteTasks(note) {
   const live = !note.deleted && !note.locked;
   const wanted = new Map();
-  if (live) for (const b of note.blocks || []) if (isTaskBlock(note, b)) wanted.set(noteTaskId(b.id), b);
+  const msNum = new Map();
+  if (live) {
+    let n = 0;
+    for (const b of note.blocks || []) {
+      if (b.type === 'h1') n += 1;
+      if (isTaskBlock(note, b)) wanted.set(noteTaskId(b.id), b);
+      else if (isMilestoneBlock(note, b)) { wanted.set(milestoneId(b.id), b); msNum.set(b.id, n); }
+    }
+  }
   const existing = (await db.getAll('tasks')).filter((t) => t.noteId === note.id && !t.deleted);
   for (const t of existing) {
     if (!wanted.has(t.id)) await db.put('tasks', { id: t.id, deleted: true, updatedAt: Date.now(), device: await deviceId() });
@@ -302,15 +316,19 @@ export async function syncNoteTasks(note) {
   let order = Date.now();
   for (const [id, b] of wanted) {
     const cur = await db.get('tasks', id);
-    const status = b.checked ? 'done' : (cur && !cur.deleted && cur.status === 'doing' ? 'doing' : 'todo');
+    const ms = b.type === 'h1';
+    const doneFlag = ms ? b.done : b.checked;
+    const status = doneFlag ? 'done' : (cur && !cur.deleted && cur.status === 'doing' ? 'doing' : 'todo');
     const next = {
       ...(cur && !cur.deleted ? cur : { id, createdAt: Date.now(), order: order++, notes: '' }),
-      title: b.text.trim(), status, start: b.start || null, due: b.due || null,
+      title: ms ? `${msNum.get(b.id)}. ${b.text.trim()}` : b.text.trim(), status,
+      start: ms ? null : b.start || null, due: ms ? b.due || b.start || null : b.due || null,
+      milestone: ms, categoryId: note.categoryId || null,
       projectId: note.projectId || null, noteId: note.id, blockId: b.id, deleted: false,
     };
     if (status === 'done' && !next.doneAt) next.doneAt = Date.now();
     if (status !== 'done') delete next.doneAt;
-    const same = cur && !cur.deleted && ['title', 'status', 'start', 'due', 'projectId'].every((k) => (cur[k] ?? null) === (next[k] ?? null));
+    const same = cur && !cur.deleted && ['title', 'status', 'start', 'due', 'projectId', 'categoryId', 'milestone'].every((k) => (cur[k] ?? null) === (next[k] ?? null));
     if (same) continue;
     next.updatedAt = Date.now();
     next.device = dev;
@@ -327,9 +345,22 @@ async function pushTaskToNote(task, removed = false) {
   if (!raw || raw.deleted || raw.locked) return;
   const b = (raw.blocks || []).find((x) => x.id === task.blockId);
   if (!b) return;
-  if (removed) {
+  if (removed && b.type === 'h1') {
+    delete b.due;
+    delete b.done;
+  } else if (removed) {
     raw.blocks = raw.blocks.filter((x) => x.id !== b.id);
     if (!raw.blocks.length) raw.blocks.push(newBlock('text'));
+  } else if (b.type === 'h1') {
+    // Jalon : on reporte la date et l'état ; le titre garde son numéro automatique.
+    const text = task.title.replace(/^\d+\.\s*/, '');
+    const due = task.due || task.start || null;
+    const done = task.status === 'done';
+    if (b.text === text && !!b.done === done && (b.due || null) === due) return;
+    b.text = text;
+    if (done) b.done = true; else delete b.done;
+    if (due) b.due = due; else delete b.due;
+    delete b.start;
   } else {
     const checked = task.status === 'done';
     if (b.text === task.title && !!b.checked === checked && (b.start || null) === (task.start || null) && (b.due || null) === (task.due || null)) return;
@@ -365,7 +396,8 @@ export async function deleteTask(id) {
 }
 
 // Avancement d'un projet : part des tâches terminées.
-export function progress(tasks) {
+export function progress(all) {
+  const tasks = all.filter((t) => !t.milestone); // les jalons ne comptent pas dans le %
   if (!tasks.length) return null;
   const done = tasks.filter((t) => t.status === 'done').length;
   return { done, total: tasks.length, pct: Math.round((done / tasks.length) * 100) };
@@ -395,6 +427,7 @@ export async function setNoteCategory(noteId, categoryId) {
   raw.device = await deviceId();
   await db.put('notes', raw);
   changed('note', noteId);
+  if (!raw.locked) await syncNoteTasks(raw);
 }
 
 export async function noteToProject(note) {

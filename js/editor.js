@@ -195,9 +195,15 @@ export function createEditor(note, { onBack, onDeleted, onChangeProject, onToPro
       return h('div', { class: 'block block-text' }, textArea(b, onlyBlock ? 'Écris ta note…' : ''));
     }
     if (isHeading(b)) {
-      return h('div', { class: `block block-heading block-${b.type}` },
+      const ms = b.type === 'h1' && note.role === 'main' && note.projectId;
+      let dateBtn = null;
+      if (ms) {
+        dateBtn = h('button', { class: 'check-date ms-date', type: 'button', title: 'Date du jalon (Gantt)', onclick: () => editDates(b, dateBtn) });
+        paintDate(b, dateBtn);
+      }
+      return h('div', { class: `block block-heading block-${b.type} ${ms ? 'is-milestone' : ''} ${ms && b.done ? 'ms-done' : ''}` },
         h('span', { class: 'num', 'aria-hidden': 'true' }, nums.get(b.id) || ''),
-        textArea(b, PLACEHOLDER[b.type]));
+        textArea(b, PLACEHOLDER[b.type]), dateBtn);
     }
     if (b.type === 'check') {
       const box = h('button', {
@@ -239,17 +245,19 @@ export function createEditor(note, { onBack, onDeleted, onChangeProject, onToPro
 
   function paintDate(b, btn) {
     const set = b.start || b.due;
+    const ms = b.type === 'h1';
     btn.classList.toggle('set', !!set);
     let label = '';
     if (set) {
-      const late = !b.checked && b.due && b.due < store.todayISO();
+      const late = !(ms ? b.done : b.checked) && b.due && b.due < store.todayISO();
       btn.classList.toggle('late', !!late);
       label = b.start && b.due && b.start !== b.due ? `${dayLabel(b.start)} → ${dayLabel(b.due)}` : dayLabel(b.due || b.start);
     }
-    btn.replaceChildren(icon('today'), ...(label ? [h('span', {}, label)] : []));
+    btn.replaceChildren(ms ? h('span', { class: 'ms-diamond' }, '◆') : icon('today'), ...(label ? [h('span', {}, label)] : ms ? [h('span', {}, 'Jalon')] : []));
   }
 
   function editDates(b, btn) {
+    if (b.type === 'h1') return editMilestone(b, btn);
     const start = h('input', { class: 'field', type: 'date', value: b.start || '' });
     const due = h('input', { class: 'field', type: 'date', value: b.due || '' });
     const err = h('p', { class: 'form-error', hidden: true });
@@ -288,6 +296,38 @@ export function createEditor(note, { onBack, onDeleted, onChangeProject, onToPro
     );
     document.body.append(overlay);
     (b.start ? due : start).focus();
+  }
+
+  function editMilestone(b, btn) {
+    const due = h('input', { class: 'field', type: 'date', value: b.due || '' });
+    const done = h('input', { type: 'checkbox', checked: !!b.done });
+    const close = () => overlay.remove();
+    const overlay = h('div', { class: 'overlay', onclick: (e) => { if (e.target === overlay) close(); } },
+      h('form', {
+        class: 'sheet', role: 'dialog', 'aria-modal': 'true',
+        onsubmit: (e) => {
+          e.preventDefault();
+          if (due.value) b.due = due.value; else delete b.due;
+          if (done.checked) b.done = true; else delete b.done;
+          delete b.start;
+          paintDate(b, btn);
+          btn.closest('.block')?.classList.toggle('ms-done', !!b.done);
+          touch();
+          close();
+        },
+      },
+      h('h2', {}, 'Jalon'),
+      h('p', { class: 'muted' }, `« ${(nums.get(b.id) || '')} ${b.text.trim()} »`),
+      h('p', { class: 'muted small' }, 'Les titres de niveau 1 de la note principale sont les jalons du projet : ils apparaissent en losange dans le Gantt et dans Tâches.'),
+      h('label', {}, h('span', { class: 'section-label' }, 'Date'), due),
+      h('label', { class: 'reveal' }, done, 'Jalon atteint'),
+      h('div', { class: 'sheet-actions' },
+        h('button', { class: 'btn', type: 'button', onclick: close }, 'Annuler'),
+        h('button', { class: 'btn btn-primary', type: 'submit' }, 'Enregistrer'),
+      )),
+    );
+    document.body.append(overlay);
+    due.focus();
   }
 
   function removeButton(b) {
