@@ -9,7 +9,7 @@ import * as sync from './sync.js';
 import { renderBoard, taskSheet, progressBar } from './tasks.js';
 import { renderGantt, exitGanttFull } from './gantt.js';
 
-export const APP_VERSION = '0.9.1';
+export const APP_VERSION = '0.9.2';
 
 const NAV = [
   { name: 'notes', label: 'Notes', icon: 'notes' },

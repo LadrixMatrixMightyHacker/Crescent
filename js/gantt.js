@@ -164,8 +164,9 @@ export async function renderGantt(container, { filter, onFilter, header }) {
   for (let i = 0; i < days; i++) {
     const d = new Date(origin.getFullYear(), origin.getMonth(), origin.getDate() + i);
     if (i === 0 || d.getDate() === 1) months.push({ i, d });
-    if (zoom === 'week') ticks.push(h('span', { class: `tick ${d.getDay() === 0 || d.getDay() === 6 ? 'we' : ''}`, style: `left:${i * dayW}px;width:${dayW}px` }, String(d.getDate())));
-    else if (zoom === 'month' && d.getDay() === 1) ticks.push(h('span', { class: 'tick', style: `left:${i * dayW}px` }, String(d.getDate())));
+    const pastCls = i < dayIndex(store.todayISO(), origin) ? 'past-tick' : '';
+    if (zoom === 'week') ticks.push(h('span', { class: `tick ${pastCls} ${d.getDay() === 0 || d.getDay() === 6 ? 'we' : ''}`, style: `left:${i * dayW}px;width:${dayW}px` }, String(d.getDate())));
+    else if (zoom === 'month' && d.getDay() === 1) ticks.push(h('span', { class: `tick ${pastCls}`, style: `left:${i * dayW}px` }, String(d.getDate())));
   }
   const monthEls = months.map((m, k) => {
     const end = k + 1 < months.length ? months[k + 1].i : days;
@@ -183,6 +184,8 @@ export async function renderGantt(container, { filter, onFilter, header }) {
   }
   for (const m of months) grid.append(h('span', { class: 'month-line', style: `left:${m.i * dayW}px` }));
   const todayX = dayIndex(today, origin) * dayW;
+  // Jours passés grisés.
+  grid.append(h('span', { class: 'past', style: `left:0;width:${todayX}px` }));
   grid.append(h('span', { class: 'today-line', style: `left:${todayX + dayW / 2}px` }));
 
   // Lignes : un groupe par projet (puis « Sans projet »).
