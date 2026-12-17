@@ -1,0 +1,188 @@
+// Petits outils partagés : création d'éléments, icônes, dates, images.
+
+export function h(tag, attrs = {}, ...children) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === 'class') el.className = v;
+    else if (k === 'html') el.innerHTML = v;
+    else if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2), v);
+    else if (k === 'dataset') Object.assign(el.dataset, v);
+    else if (v === true) el.setAttribute(k, '');
+    else el.setAttribute(k, v);
+  }
+  for (const c of children.flat()) {
+    if (c == null || c === false) continue;
+    el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  }
+  return el;
+}
+
+const P = (d) => `<path d="${d}"/>`;
+const svg = (inner, extra = '') =>
+  `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" ${extra}>${inner}</svg>`;
+
+export const icons = {
+  moon: svg(P('M20.5 14.2A8.5 8.5 0 0 1 9.8 3.5a8.5 8.5 0 1 0 10.7 10.7Z')),
+  today: svg('<rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/>' + P('M3.5 10h17M8 3v4M16 3v4')),
+  tasks: svg('<rect x="4" y="4" width="16" height="16" rx="2.5"/>' + P('m8.5 12.2 2.4 2.4 4.8-5')),
+  notes: svg(P('M7 3.5h7.5L19 8v12.5H7Z') + P('M14.5 3.5V8H19M10 12.5h6M10 16h6')),
+  projects: svg(P('M3.5 6.5a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2v9.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2Z')),
+  gantt: svg(P('M4 3.5v17M8 7h8M8 12h11M8 17h6')),
+  search: svg('<circle cx="11" cy="11" r="6.5"/>' + P('m20 20-4.2-4.2')),
+  plus: svg(P('M12 5v14M5 12h14'), 'stroke-width="2"'),
+  back: svg(P('m14.5 5-7 7 7 7'), 'stroke-width="2"'),
+  trash: svg(P('M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13M10 11v5.5M14 11v5.5')),
+  pin: svg(P('M9 3.5h6l-1 5 3.5 3.5v1.5h-11V12L10 8.5ZM12 13.5V20.5')),
+  photo: svg('<rect x="3.5" y="5" width="17" height="14" rx="2.5"/><circle cx="9" cy="10" r="1.8"/>' + P('m4 17.5 5-4.5 4 3.5 2.5-2 4.5 4')),
+  clip: svg(P('m19.5 11.5-7.4 7.4a4.8 4.8 0 0 1-6.8-6.8l7.7-7.7a3.2 3.2 0 0 1 4.5 4.5l-7.6 7.6a1.6 1.6 0 0 1-2.3-2.3l7-7')),
+  checklist: svg('<rect x="3.5" y="4.5" width="5" height="5" rx="1"/><rect x="3.5" y="14.5" width="5" height="5" rx="1"/>' + P('m4.8 17 1.2 1.2 2-2.2M12 7h8.5M12 17h8.5')),
+  gear: svg('<circle cx="12" cy="12" r="3"/>' + P('M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7')),
+  close: svg(P('M6 6l12 12M18 6 6 18'), 'stroke-width="2"'),
+  check: svg(P('m5 12.5 4.5 4.5L19 7.5'), 'stroke-width="2.4"'),
+  file: svg(P('M7 3.5h7.5L19 8v12.5H7Z') + P('M14.5 3.5V8H19')),
+  download: svg(P('M12 4v11M7 10.5l5 5 5-5M5 20h14')),
+  flag: svg(P('M6 21V4M6 4h11l-2 4 2 4H6')),
+};
+
+export function icon(name, cls = '') {
+  return h('span', { class: `icon ${cls}`, html: icons[name] });
+}
+
+/* ---------- Dates (français) ---------- */
+
+const capital = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+
+export function longDate(d = new Date()) {
+  return capital(new Intl.DateTimeFormat('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }).format(d));
+}
+
+function sameDay(a, b) {
+  return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+}
+
+export function shortDate(ts) {
+  const d = new Date(ts);
+  const now = new Date();
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  const time = new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit' }).format(d);
+  if (sameDay(d, now)) return time;
+  if (sameDay(d, yesterday)) return 'Hier';
+  const opts = { day: 'numeric', month: 'short' };
+  if (d.getFullYear() !== now.getFullYear()) opts.year = 'numeric';
+  return new Intl.DateTimeFormat('fr-FR', opts).format(d);
+}
+
+export function fullDate(ts) {
+  return new Intl.DateTimeFormat('fr-FR', {
+    day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit',
+  }).format(new Date(ts));
+}
+
+/* ---------- Divers ---------- */
+
+export function formatSize(bytes) {
+  if (bytes < 1024) return `${bytes} o`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} Ko`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1).replace('.', ',')} Mo`;
+  return `${(bytes / 1024 / 1024 / 1024).toFixed(2).replace('.', ',')} Go`;
+}
+
+export function debounce(fn, ms) {
+  let t;
+  const wrapped = (...args) => {
+    clearTimeout(t);
+    t = setTimeout(() => fn(...args), ms);
+  };
+  wrapped.flush = () => {
+    clearTimeout(t);
+    return fn();
+  };
+  return wrapped;
+}
+
+// Réduit une photo (2000 px de côté au plus, JPEG) : plus légère à stocker et à synchroniser.
+export async function compressImage(file, maxSide = 2000, quality = 0.82) {
+  try {
+    let source;
+    let w;
+    let hgt;
+    if ('createImageBitmap' in window) {
+      source = await createImageBitmap(file, { imageOrientation: 'from-image' });
+      w = source.width;
+      hgt = source.height;
+    } else {
+      source = await new Promise((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => resolve(img);
+        img.onerror = reject;
+        img.src = URL.createObjectURL(file);
+      });
+      w = source.naturalWidth;
+      hgt = source.naturalHeight;
+    }
+    const scale = Math.min(1, maxSide / Math.max(w, hgt));
+    const cw = Math.round(w * scale);
+    const ch = Math.round(hgt * scale);
+    const canvas = document.createElement('canvas');
+    canvas.width = cw;
+    canvas.height = ch;
+    canvas.getContext('2d').drawImage(source, 0, 0, cw, ch);
+    if (source.close) source.close();
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', quality));
+    if (!blob || (blob.size > file.size && scale === 1)) return file;
+    return blob;
+  } catch {
+    return file;
+  }
+}
+
+/* ---------- Messages et fenêtres ---------- */
+
+export function toast(message, { action, onAction, duration = 3500 } = {}) {
+  let host = document.querySelector('.toasts');
+  if (!host) {
+    host = h('div', { class: 'toasts', role: 'status', 'aria-live': 'polite' });
+    document.body.append(host);
+  }
+  const el = h('div', { class: 'toast' }, h('span', {}, message));
+  if (action) {
+    el.append(h('button', { class: 'toast-action', onclick: () => { el.remove(); onAction?.(); } }, action));
+  }
+  host.append(el);
+  if (duration) setTimeout(() => el.remove(), duration);
+  return el;
+}
+
+export function confirmSheet({ title, message, confirm = 'Confirmer', danger = false }) {
+  return new Promise((resolve) => {
+    const close = (v) => { overlay.remove(); resolve(v); };
+    const overlay = h('div', { class: 'overlay', onclick: (e) => { if (e.target === overlay) close(false); } },
+      h('div', { class: 'sheet', role: 'dialog', 'aria-modal': 'true' },
+        h('h2', {}, title),
+        message ? h('p', { class: 'muted' }, message) : null,
+        h('div', { class: 'sheet-actions' },
+          h('button', { class: 'btn', onclick: () => close(false) }, 'Annuler'),
+          h('button', { class: `btn ${danger ? 'btn-danger' : 'btn-primary'}`, onclick: () => close(true) }, confirm),
+        ),
+      ),
+    );
+    document.body.append(overlay);
+    overlay.querySelector('.btn-danger, .btn-primary').focus();
+  });
+}
+
+export function openViewer(url, name) {
+  const close = () => { overlay.remove(); document.removeEventListener('keydown', onKey); };
+  const onKey = (e) => { if (e.key === 'Escape') close(); };
+  const overlay = h('div', { class: 'viewer', onclick: (e) => { if (e.target === overlay || e.target.tagName === 'IMG') close(); } },
+    h('img', { src: url, alt: name || 'Photo' }),
+    h('div', { class: 'viewer-bar' },
+      h('a', { class: 'btn', href: url, download: name || 'photo.jpg' }, icon('download'), 'Enregistrer'),
+      h('button', { class: 'btn', onclick: close }, icon('close'), 'Fermer'),
+    ),
+  );
+  document.addEventListener('keydown', onKey);
+  document.body.append(overlay);
+}
