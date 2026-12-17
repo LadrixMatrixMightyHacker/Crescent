@@ -175,6 +175,7 @@ export async function setPassphrase(passphrase) {
     body: JSON.stringify([{ user_id: await userId(), id: CRYPTO_ROW, kind: 'crypto', updated_at: Date.now(), deleted: false, payload }]),
   });
   await keepKey(k);
+  await resendEverything(); // serveur neuf ou remis à zéro : on lui envoie tout
   return true;
 }
 
@@ -204,7 +205,11 @@ async function changeKeyNow(passphrase) {
     body: JSON.stringify([{ user_id: await userId(), id: CRYPTO_ROW, kind: 'crypto', updated_at: Date.now(), deleted: false, payload }]),
   });
   await keepKey(k);
-  // Tout est à renvoyer.
+  await resendEverything();
+}
+
+// Tout ce qui est sur l'appareil est à renvoyer au serveur.
+async function resendEverything() {
   for (const storeName of ['notes', 'projects', 'files']) {
     for (const r of await db.getAll(storeName)) {
       const next = { ...r, syncedAt: 0 };
