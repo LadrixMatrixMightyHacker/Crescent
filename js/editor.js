@@ -1,10 +1,14 @@
 // Éditeur de note : titre, paragraphes, cases à cocher, photos et fichiers.
-import { h, icon, debounce, formatSize, fullDate, compressImage, toast, confirmSheet, openViewer } from './util.js';
+import { h, icon, debounce, formatSize, fullDate, compressImage, toast, confirmSheet, openViewer, openMenu, choiceSheet } from './util.js';
 import * as store from './store.js';
+import { copyNote, exportNotes, FORMATS, hasStructure, textToBlocks } from './export.js';
 
 const MAX_SYNC_SIZE = 50 * 1024 * 1024; // limite par fichier de l'offre gratuite de synchro
 
-const isTextual = (b) => b.type === 'text' || b.type === 'check';
+const HEADINGS = ['h1', 'h2', 'h3'];
+const isHeading = (b) => HEADINGS.includes(b.type);
+const isTextual = (b) => b.type === 'text' || b.type === 'check' || isHeading(b);
+const PLACEHOLDER = { h1: 'Titre', h2: 'Sous-titre', h3: 'Intertitre', check: 'Élément' };
 
 function autosize(ta) {
   ta.style.height = 'auto';
@@ -46,12 +50,14 @@ export function createEditor(note, { onBack, onDeleted } = {}) {
   const header = h('div', { class: 'editor-bar' },
     h('button', { class: 'icon-btn back-btn', 'aria-label': 'Retour aux notes', onclick: () => onBack?.() }, icon('back')),
     h('div', { class: 'tools' },
+      h('button', { class: 'tool', onmousedown: keepFocus, onclick: (e) => styleMenu(e.currentTarget), title: 'Titres et style du texte' }, icon('heading'), h('span', {}, 'Style')),
       h('button', { class: 'tool', onmousedown: keepFocus, onclick: toggleChecklist, title: 'Liste à cocher' }, icon('checklist'), h('span', {}, 'Liste')),
       h('button', { class: 'tool', onmousedown: keepFocus, onclick: () => photoInput.click(), title: 'Ajouter une photo' }, icon('photo'), h('span', {}, 'Photo')),
       h('button', { class: 'tool', onmousedown: keepFocus, onclick: () => fileInput.click(), title: 'Joindre un fichier' }, icon('clip'), h('span', {}, 'Fichier')),
     ),
     h('div', { class: 'spacer' }),
     pinBtn,
+    h('button', { class: 'icon-btn', title: 'Copier ou exporter', 'aria-label': 'Copier ou exporter la note', onclick: (e) => moreMenu(e.currentTarget) }, icon('more')),
     h('button', { class: 'icon-btn', title: 'Supprimer', 'aria-label': 'Supprimer la note', onclick: removeNote }, icon('trash')),
     photoInput, fileInput,
   );
@@ -106,7 +112,13 @@ export function createEditor(note, { onBack, onDeleted } = {}) {
   function textArea(b, placeholder) {
     const ta = h('textarea', { rows: 1, 'data-id': b.id, placeholder, class: 'block-input' });
     ta.value = b.text;
-    ta.addEventListener('input', () => { b.text = ta.value; autosize(ta); touch(); });
+    ta.addEventListener('input', () => {
+      b.text = ta.value;
+      autosize(ta);
+      touch();
+      markdownShortcut(b, ta);
+    });
+    ta.addEventListener('paste', (e) => onPaste(e, b, ta));
     const remember = () => { lastFocus = { id: b.id, start: ta.selectionStart, end: ta.selectionEnd }; };
     ta.addEventListener('focus', remember);
     ta.addEventListener('keyup', remember);
@@ -121,6 +133,9 @@ export function createEditor(note, { onBack, onDeleted } = {}) {
       const onlyBlock = note.blocks.length === 1;
       return h('div', { class: 'block block-text' }, textArea(b, onlyBlock ? 'Écris ta note…' : ''));
     }
+    if (isHeading(b)) {
+      return h('div', { class: `block block-heading block-${b.type}` }, textArea(b, PLACEHOLDER[b.type]));
+    }
     if (b.type === 'check') {
       const box = h('button', {
         class: `checkbox ${b.checked ? 'checked' : ''}`, role: 'checkbox', 'aria-checked': String(!!b.checked), 'aria-label': 'Cocher',
@@ -132,7 +147,7 @@ export function createEditor(note, { onBack, onDeleted } = {}) {
           touch();
         },
       }, icon('check'));
-      const row = h('div', { class: `block block-check ${b.checked ? 'done' : ''}` }, box, textArea(b, 'Élément'));
+      const row = h('div', { class: `block block-check ${b.checked ? 'done' : ''}` }, box, textArea(b, PLACEHOLDER.check));
       return row;
     }
     if (b.type === 'image') {
@@ -219,8 +234,21 @@ export function createEditor(note, { onBack, onDeleted } = {}) {
       return;
     }
 
+    if (e.key === 'Enter' && !e.shiftKey && isHeading(b) && !e.isComposing) {
+      // Entrée après un titre : on repart sur du texte normal.
+      e.preventDefault();
+      const next = store.newBlock('text');
+      next.text = b.text.slice(end);
+      b.text = b.text.slice(0, start);
+      note.blocks.splice(index(b.id) + 1, 0, next);
+      render();
+      focusBlock(next.id, 0);
+      touch();
+      return;
+    }
+
     if (e.key === 'Backspace' && start === 0 && end === 0) {
-      if (b.type === 'check') {
+      if (b.type === 'check' || isHeading(b)) {
         e.preventDefault();
         b.type = 'text';
         delete b.checked;
@@ -254,35 +282,39 @@ export function createEditor(note, { onBack, onDeleted } = {}) {
     }
   }
 
-  function toggleChecklist() {
+  // Change le style du bloc où se trouve le curseur (ou de sa ligne, dans un paragraphe).
+  function setType(type) {
     const target = lastFocus && note.blocks.find((x) => x.id === lastFocus.id);
+    const fresh = () => store.newBlock(type, type === 'check' ? { checked: false } : {});
     if (!target || !isTextual(target)) {
       const last = note.blocks[note.blocks.length - 1];
+      let b = last;
       if (last.type === 'text' && !last.text) {
-        last.type = 'check';
-        last.checked = false;
-        render();
-        focusBlock(last.id, 0);
+        last.type = type;
+        if (type === 'check') last.checked = false;
       } else {
-        const nb = store.newBlock('check', { checked: false });
-        note.blocks.push(nb);
-        render();
-        focusBlock(nb.id, 0);
+        b = fresh();
+        note.blocks.push(b);
       }
-      touch();
-      return;
-    }
-
-    if (target.type === 'check') {
-      target.type = 'text';
-      delete target.checked;
       render();
-      focusBlock(target.id, lastFocus.start);
+      focusBlock(b.id, 0);
       touch();
       return;
     }
 
-    // Paragraphe : la ligne où se trouve le curseur devient un élément à cocher.
+    if (target.type !== 'text' || !target.text.includes('\n')) {
+      // Bloc d'une seule ligne : on change juste son style.
+      const pos = lastFocus.start;
+      target.type = target.type === type ? 'text' : type;
+      if (target.type === 'check') target.checked = !!target.checked;
+      else delete target.checked;
+      render();
+      focusBlock(target.id, pos);
+      touch();
+      return;
+    }
+
+    // Paragraphe de plusieurs lignes : seule la ligne du curseur change de style.
     const t = target.text;
     const pos = Math.min(lastFocus.start, t.length);
     const lineStart = t.lastIndexOf('\n', pos - 1) + 1;
@@ -290,18 +322,110 @@ export function createEditor(note, { onBack, onDeleted } = {}) {
     if (lineEnd === -1) lineEnd = t.length;
     const pieces = [];
     if (lineStart > 0) pieces.push({ ...store.newBlock('text'), text: t.slice(0, lineStart - 1) });
-    const check = { ...store.newBlock('check', { checked: false }), text: t.slice(lineStart, lineEnd) };
-    pieces.push(check);
+    const changed = { ...fresh(), text: t.slice(lineStart, lineEnd) };
+    pieces.push(changed);
     if (lineEnd < t.length) pieces.push({ ...store.newBlock('text'), text: t.slice(lineEnd + 1) });
     note.blocks.splice(index(target.id), 1, ...pieces);
     render();
-    focusBlock(check.id, pos - lineStart);
+    focusBlock(changed.id, pos - lineStart);
+    touch();
+  }
+
+  function toggleChecklist() {
+    setType('check');
+  }
+
+  function styleMenu(anchor) {
+    const current = lastFocus && note.blocks.find((x) => x.id === lastFocus.id);
+    const mark = (t) => (current && current.type === t ? 'active' : '');
+    openMenu(anchor, [
+      { label: 'Titre', cls: `menu-h1 ${mark('h1')}`, hint: '#', onClick: () => setType('h1') },
+      { label: 'Sous-titre', cls: `menu-h2 ${mark('h2')}`, hint: '##', onClick: () => setType('h2') },
+      { label: 'Intertitre', cls: `menu-h3 ${mark('h3')}`, hint: '###', onClick: () => setType('h3') },
+      { label: 'Texte', cls: `menu-body ${mark('text')}`, onClick: () => setType('text') },
+      '-',
+      { label: 'Liste à cocher', icon: 'checklist', cls: mark('check'), hint: '[ ]', onClick: () => setType('check') },
+    ]);
+  }
+
+  async function moreMenu(anchor) {
+    openMenu(anchor, [
+      { label: 'Copier toute la note', icon: 'copy', onClick: () => copyNote(note) },
+      { label: 'Exporter…', icon: 'export', onClick: exportThis },
+    ]);
+  }
+
+  async function exportThis() {
+    await save.flush();
+    const format = await choiceSheet({ title: 'Exporter cette note', options: FORMATS });
+    if (format) exportNotes([note], format);
+  }
+
+  // Raccourcis à la frappe : « # », « ## », « ### » et « [] » en début de ligne.
+  function markdownShortcut(b, ta) {
+    if (b.type !== 'text') return;
+    const pos = ta.selectionStart;
+    const t = b.text;
+    const lineStart = t.lastIndexOf('\n', pos - 1) + 1;
+    const before = t.slice(lineStart, pos);
+    const m = before.match(/^(#{1,3}) $|^(\[\]|\[ \]|-\s?\[\s?\]) $/);
+    if (!m) return;
+    const type = m[1] ? `h${m[1].length}` : 'check';
+    b.text = t.slice(0, lineStart) + t.slice(pos);
+    lastFocus = { id: b.id, start: lineStart, end: lineStart };
+    if (!b.text.includes('\n')) {
+      b.type = type;
+      if (type === 'check') b.checked = false;
+      render();
+      focusBlock(b.id, 0);
+      touch();
+      return;
+    }
+    setType(type);
+  }
+
+  function onPaste(e, b, ta) {
+    const cd = e.clipboardData;
+    if (!cd) return;
+    const images = [...(cd.files || [])].filter((f) => f.type.startsWith('image/'));
+    if (images.length) {
+      e.preventDefault();
+      lastFocus = { id: b.id, start: ta.selectionStart, end: ta.selectionEnd };
+      addFiles({ files: images, value: '' }, true);
+      return;
+    }
+    const text = cd.getData('text/plain');
+    if (!text || !hasStructure(text)) return; // collage normal
+    e.preventDefault();
+    const parsed = textToBlocks(text);
+    if (!parsed.length) return;
+    const start = ta.selectionStart;
+    const end = ta.selectionEnd;
+    const before = b.text.slice(0, start);
+    const after = b.text.slice(end);
+    const i = index(b.id);
+    let insertAt = i + 1;
+    if (!before && b.type === 'text') {
+      note.blocks.splice(i, 1);
+      insertAt = i;
+    } else {
+      b.text = before.replace(/\n$/, '');
+    }
+    note.blocks.splice(insertAt, 0, ...parsed);
+    const last = parsed[parsed.length - 1];
+    let focusPos = last.text.length;
+    if (after) {
+      if (last.type === 'text') last.text += after;
+      else note.blocks.splice(insertAt + parsed.length, 0, { ...store.newBlock('text'), text: after.replace(/^\n/, '') });
+    }
+    render();
+    focusBlock(last.id, focusPos);
     touch();
   }
 
   async function addFiles(input, asImage) {
     const files = [...input.files];
-    input.value = '';
+    try { input.value = ''; } catch { /* objet simple lors d'un collage */ }
     if (!files.length) return;
     const busy = toast(files.length > 1 ? `Ajout de ${files.length} éléments…` : 'Ajout en cours…', { duration: 0 });
     const newBlocks = [];

@@ -23,7 +23,8 @@ const svg = (inner, extra = '') =>
   `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" ${extra}>${inner}</svg>`;
 
 export const icons = {
-  moon: svg(P('M20.5 14.2A8.5 8.5 0 0 1 9.8 3.5a8.5 8.5 0 1 0 10.7 10.7Z')),
+  // Logo Crescent : croissant de lune qui se lève sur l'horizon.
+  logo: `<svg viewBox="0 0 64 44" aria-hidden="true"><defs><clipPath id="cr-sky"><rect width="64" height="27"/></clipPath><mask id="cr-cut"><rect width="64" height="44" fill="#fff"/><circle cx="40.5" cy="14.6" r="12.6" fill="#000"/></mask></defs><g clip-path="url(#cr-sky)"><circle cx="34.5" cy="19.5" r="14" fill="#EDE8DA" mask="url(#cr-cut)"/></g><line x1="6" y1="27" x2="58" y2="27" stroke="#F4F4F2" stroke-width="3.6" stroke-linecap="round"/><line x1="23" y1="34.5" x2="41" y2="34.5" stroke="#5A5A62" stroke-width="3.6" stroke-linecap="round"/></svg>`,
   today: svg('<rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/>' + P('M3.5 10h17M8 3v4M16 3v4')),
   tasks: svg('<rect x="4" y="4" width="16" height="16" rx="2.5"/>' + P('m8.5 12.2 2.4 2.4 4.8-5')),
   notes: svg(P('M7 3.5h7.5L19 8v12.5H7Z') + P('M14.5 3.5V8H19M10 12.5h6M10 16h6')),
@@ -43,10 +44,24 @@ export const icons = {
   file: svg(P('M7 3.5h7.5L19 8v12.5H7Z') + P('M14.5 3.5V8H19')),
   download: svg(P('M12 4v11M7 10.5l5 5 5-5M5 20h14')),
   flag: svg(P('M6 21V4M6 4h11l-2 4 2 4H6')),
+  more: svg('<circle cx="5.5" cy="12" r="1.3" fill="currentColor"/><circle cx="12" cy="12" r="1.3" fill="currentColor"/><circle cx="18.5" cy="12" r="1.3" fill="currentColor"/>'),
+  heading: '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><text x="12" y="17.5" text-anchor="middle" font-size="15" font-weight="700" fill="currentColor" font-family="-apple-system, Segoe UI, Roboto, sans-serif">Aa</text></svg>',
+  text: svg(P('M5 7h14M5 12h14M5 17h9')),
+  copy: svg('<rect x="8.5" y="8.5" width="11" height="11" rx="2"/>' + P('M15.5 8.5V6a1.5 1.5 0 0 0-1.5-1.5H6A1.5 1.5 0 0 0 4.5 6v8A1.5 1.5 0 0 0 6 15.5h2.5')),
+  export: svg(P('M12 15V4M7.5 8.5 12 4l4.5 4.5M5 14v4.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V14')),
+  select: svg('<circle cx="12" cy="12" r="8"/>' + P('m8.5 12.2 2.4 2.4 4.6-4.8')),
+  web: svg('<circle cx="12" cy="12" r="8.5"/>' + P('M3.5 12h17M12 3.5c2.5 2.6 2.5 14.4 0 17M12 3.5c-2.5 2.6-2.5 14.4 0 17')),
 };
 
+let logoCount = 0;
 export function icon(name, cls = '') {
-  return h('span', { class: `icon ${cls}`, html: icons[name] });
+  let markup = icons[name];
+  // Chaque logo a ses propres identifiants : un masque défini dans un élément caché ne s'afficherait pas.
+  if (name === 'logo') {
+    logoCount += 1;
+    markup = markup.replaceAll('cr-sky', `cr-sky-${logoCount}`).replaceAll('cr-cut', `cr-cut-${logoCount}`);
+  }
+  return h('span', { class: `icon ${cls}`, html: markup });
 }
 
 /* ---------- Dates (français) ---------- */
@@ -185,4 +200,53 @@ export function openViewer(url, name) {
   );
   document.addEventListener('keydown', onKey);
   document.body.append(overlay);
+}
+
+// Menu contextuel accroché à un bouton (ou feuille en bas d'écran sur téléphone).
+export function openMenu(anchor, items) {
+  document.querySelector('.menu-layer')?.remove();
+  const close = () => { layer.remove(); window.removeEventListener('resize', close); };
+  const menu = h('div', { class: 'menu', role: 'menu' },
+    ...items.map((it) => it === '-' ? h('div', { class: 'menu-sep' }) : h('button', {
+      class: `menu-item ${it.cls || ''}`, role: 'menuitem',
+      onmousedown: (e) => e.preventDefault(),
+      onclick: () => { close(); it.onClick(); },
+    }, it.icon ? icon(it.icon) : null, h('span', {}, it.label), it.hint ? h('span', { class: 'menu-hint' }, it.hint) : null)),
+  );
+  const layer = h('div', { class: 'menu-layer', onmousedown: (e) => { if (e.target === layer) { e.preventDefault(); close(); } } }, menu);
+  document.body.append(layer);
+  const r = anchor.getBoundingClientRect();
+  const mw = menu.offsetWidth;
+  const mh = menu.offsetHeight;
+  let left = Math.min(Math.max(8, r.right - mw), window.innerWidth - mw - 8);
+  if (r.left + mw < window.innerWidth - 8 && r.left < window.innerWidth / 2) left = r.left;
+  let top = r.bottom + 6;
+  if (top + mh > window.innerHeight - 8) top = Math.max(8, r.top - mh - 6);
+  menu.style.left = `${left}px`;
+  menu.style.top = `${top}px`;
+  window.addEventListener('resize', close);
+  menu.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); close(); anchor.focus?.(); }
+  });
+  menu.querySelector('.menu-item')?.focus({ preventScroll: true });
+  return close;
+}
+
+// Feuille de choix : renvoie la clé de l'option choisie, ou null.
+export function choiceSheet({ title, message, options }) {
+  return new Promise((resolve) => {
+    const close = (v) => { overlay.remove(); resolve(v); };
+    const overlay = h('div', { class: 'overlay', onclick: (e) => { if (e.target === overlay) close(null); } },
+      h('div', { class: 'sheet', role: 'dialog', 'aria-modal': 'true' },
+        h('h2', {}, title),
+        message ? h('p', { class: 'muted' }, message) : null,
+        h('div', { class: 'choices' }, ...options.map((o) => h('button', { class: 'choice', onclick: () => close(o.key) },
+          o.icon ? icon(o.icon) : null,
+          h('span', { class: 'choice-text' }, h('strong', {}, o.label), o.hint ? h('span', { class: 'muted small' }, o.hint) : null),
+        ))),
+        h('div', { class: 'sheet-actions' }, h('button', { class: 'btn', onclick: () => close(null) }, 'Annuler')),
+      ),
+    );
+    document.body.append(overlay);
+  });
 }

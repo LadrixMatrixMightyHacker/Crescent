@@ -1,0 +1,359 @@
+// Copier, coller et exporter des notes (Markdown, texte, page web, archive .zip).
+import * as store from './store.js';
+import { toast } from './util.js';
+
+const HEADING_MD = { h1: '## ', h2: '### ', h3: '#### ' };
+
+/* ---------- Noms de fichiers ---------- */
+
+export function safeName(name, fallback = 'note') {
+  const clean = (name || '')
+    .normalize('NFC')
+    .replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 80);
+  return clean || fallback;
+}
+
+function uniqueName(name, used) {
+  if (!used.has(name.toLowerCase())) { used.add(name.toLowerCase()); return name; }
+  const dot = name.lastIndexOf('.');
+  const base = dot > 0 ? name.slice(0, dot) : name;
+  const ext = dot > 0 ? name.slice(dot) : '';
+  for (let i = 2; ; i++) {
+    const candidate = `${base} (${i})${ext}`;
+    if (!used.has(candidate.toLowerCase())) { used.add(candidate.toLowerCase()); return candidate; }
+  }
+}
+
+export function today() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+/* ---------- Texte brut (copier) ---------- */
+
+export function noteToText(note) {
+  const out = [];
+  if (note.title.trim()) out.push(note.title.trim(), '');
+  for (const b of note.blocks) {
+    if (b.type === 'check') out.push(`${b.checked ? '☑' : '☐'} ${b.text}`);
+    else if (b.type === 'h1' || b.type === 'h2' || b.type === 'h3') out.push('', b.text);
+    else if (b.type === 'image') out.push(`[Photo : ${b.name || 'photo'}]`);
+    else if (b.type === 'file') out.push(`[Fichier : ${b.name}]`);
+    else out.push(b.text);
+  }
+  return out.join('\n').replace(/\n{3,}/g, '\n\n').trim() + '\n';
+}
+
+export async function copyNote(note) {
+  const text = noteToText(note);
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.append(ta);
+    ta.select();
+    document.execCommand('copy');
+    ta.remove();
+  }
+  toast('Note copiée : tu peux la coller où tu veux');
+}
+
+/* ---------- Coller : texte → blocs ---------- */
+
+const RE_CHECK_MD = /^\s*(?:[-*+]\s+)?\[( |x|X)\]\s?(.*)$/;
+const RE_CHECK_OPEN = /^\s*[☐□◻]\s?(.*)$/;
+const RE_CHECK_DONE = /^\s*[☑☒✓✔✅]\s?(.*)$/;
+const RE_HEADING = /^\s{0,3}(#{1,6})\s+(.*)$/;
+
+// Indique si le texte collé contient des listes ou des titres à reconnaître.
+export function hasStructure(text) {
+  return text.split(/\r?\n/).some((l) => RE_CHECK_MD.test(l) || RE_CHECK_OPEN.test(l) || RE_CHECK_DONE.test(l) || RE_HEADING.test(l));
+}
+
+export function textToBlocks(text) {
+  const blocks = [];
+  let para = null;
+  const flush = () => { if (para) { blocks.push(para); para = null; } };
+  for (const line of text.replace(/\r\n?/g, '\n').split('\n')) {
+    let m;
+    if ((m = line.match(RE_CHECK_MD))) {
+      flush();
+      blocks.push(store.newBlock('check', { text: m[2], checked: m[1] !== ' ' }));
+    } else if ((m = line.match(RE_CHECK_DONE))) {
+      flush();
+      blocks.push(store.newBlock('check', { text: m[1], checked: true }));
+    } else if ((m = line.match(RE_CHECK_OPEN))) {
+      flush();
+      blocks.push(store.newBlock('check', { text: m[1], checked: false }));
+    } else if ((m = line.match(RE_HEADING))) {
+      flush();
+      const level = Math.min(3, m[1].length);
+      blocks.push(store.newBlock(`h${level}`, { text: m[2] }));
+    } else if (para) {
+      para.text += `\n${line}`;
+    } else {
+      para = store.newBlock('text', { text: line });
+    }
+  }
+  flush();
+  // Lignes vides en bord de paragraphe : inutiles.
+  for (const b of blocks) if (b.type === 'text') b.text = b.text.replace(/^\n+|\n+$/g, '');
+  return blocks.filter((b, i) => b.type !== 'text' || b.text || i === blocks.length - 1);
+}
+
+/* ---------- Markdown ---------- */
+
+function noteToMarkdown(note, assetDir, used) {
+  const lines = [`# ${store.noteTitle(note)}`, ''];
+  const assets = [];
+  let prev = null;
+  for (const b of note.blocks) {
+    if (b.type === 'check') {
+      lines.push(`- [${b.checked ? 'x' : ' '}] ${b.text}`);
+    } else {
+      if (prev === 'check') lines.push('');
+      if (HEADING_MD[b.type]) lines.push(`${HEADING_MD[b.type]}${b.text}`, '');
+      else if (b.type === 'image' || b.type === 'file') {
+        const fname = uniqueName(safeName(b.name, b.type === 'image' ? 'photo.jpg' : 'fichier'), used);
+        const path = `${assetDir}/${fname}`;
+        assets.push({ path, fileId: b.fileId });
+        const href = encodeURI(path);
+        lines.push(b.type === 'image' ? `![${fname}](${href})` : `[${fname}](${href})`, '');
+      } else if (b.text.trim()) lines.push(b.text, '');
+    }
+    prev = b.type;
+  }
+  return { md: lines.join('\n').replace(/\n{3,}/g, '\n\n').trim() + '\n', assets };
+}
+
+/* ---------- Page web autonome (avec photos) ---------- */
+
+function esc(s) {
+  return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+}
+
+function blobToDataURL(blob) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(r.result);
+    r.onerror = reject;
+    r.readAsDataURL(blob);
+  });
+}
+
+async function noteToHTML(note) {
+  const parts = [];
+  let list = false;
+  for (const b of note.blocks) {
+    if (b.type !== 'check' && list) { parts.push('</ul>'); list = false; }
+    if (b.type === 'check') {
+      if (!list) { parts.push('<ul class="checks">'); list = true; }
+      parts.push(`<li class="${b.checked ? 'done' : ''}"><span class="box">${b.checked ? '✓' : ''}</span>${esc(b.text)}</li>`);
+    } else if (b.type === 'h1') parts.push(`<h2 class="h1">${esc(b.text)}</h2>`);
+    else if (b.type === 'h2') parts.push(`<h3 class="h2">${esc(b.text)}</h3>`);
+    else if (b.type === 'h3') parts.push(`<h4 class="h3">${esc(b.text)}</h4>`);
+    else if (b.type === 'image') {
+      const f = await store.getFile(b.fileId);
+      if (f) parts.push(`<figure><img src="${await blobToDataURL(f.blob)}" alt="${esc(b.name || 'Photo')}"></figure>`);
+    } else if (b.type === 'file') {
+      parts.push(`<p class="file">📎 ${esc(b.name)}</p>`);
+    } else if (b.text.trim()) {
+      parts.push(`<p>${esc(b.text).replace(/\n/g, '<br>')}</p>`);
+    }
+  }
+  if (list) parts.push('</ul>');
+  const title = esc(store.noteTitle(note));
+  const date = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'long', timeStyle: 'short' }).format(new Date(note.updatedAt));
+  return `<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${title}</title>
+<style>
+body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;max-width:720px;margin:40px auto;padding:0 20px;color:#141414;line-height:1.55;font-size:17px}
+h1{font-size:30px;margin:0 0 4px}.date{color:#777;font-size:14px;margin-bottom:28px}
+.h1{font-size:26px;text-decoration:underline;text-underline-offset:4px;margin:28px 0 8px}.h2{font-size:22px;margin:24px 0 6px}.h3{font-size:19px;margin:20px 0 6px}
+p{margin:0 0 12px}ul.checks{list-style:none;padding:0;margin:0 0 12px}ul.checks li{display:flex;gap:10px;align-items:flex-start;margin:4px 0}
+.box{flex:none;width:18px;height:18px;border:1.5px solid #888;border-radius:5px;display:inline-flex;align-items:center;justify-content:center;font-size:13px;margin-top:3px}
+li.done{color:#999;text-decoration:line-through}li.done .box{background:#86c9a0;border-color:#86c9a0;color:#0b1a10}
+figure{margin:14px 0}img{max-width:100%;border-radius:10px}.file{color:#555}
+</style></head><body>
+<h1>${title}</h1><div class="date">Exportée de Crescent · modifiée le ${esc(date)}</div>
+${parts.join('\n')}
+</body></html>
+`;
+}
+
+/* ---------- Archive .zip (sans compression, lisible partout) ---------- */
+
+const CRC_TABLE = (() => {
+  const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    t[n] = c >>> 0;
+  }
+  return t;
+})();
+
+function crc32(bytes) {
+  let c = 0xffffffff;
+  for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+function dosDateTime(d = new Date()) {
+  const time = (d.getHours() << 11) | (d.getMinutes() << 5) | Math.floor(d.getSeconds() / 2);
+  const date = ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
+  return { time, date };
+}
+
+export async function makeZip(entries) {
+  const enc = new TextEncoder();
+  const chunks = [];
+  const central = [];
+  let offset = 0;
+  const { time, date } = dosDateTime();
+  for (const e of entries) {
+    const data = typeof e.data === 'string' ? enc.encode(e.data) : new Uint8Array(await e.data.arrayBuffer());
+    const name = enc.encode(e.name);
+    const crc = crc32(data);
+    const local = new DataView(new ArrayBuffer(30));
+    local.setUint32(0, 0x04034b50, true);
+    local.setUint16(4, 20, true);
+    local.setUint16(6, 0x0800, true); // noms en UTF-8
+    local.setUint16(8, 0, true);
+    local.setUint16(10, time, true);
+    local.setUint16(12, date, true);
+    local.setUint32(14, crc, true);
+    local.setUint32(18, data.length, true);
+    local.setUint32(22, data.length, true);
+    local.setUint16(26, name.length, true);
+    local.setUint16(28, 0, true);
+    chunks.push(local.buffer, name, data);
+
+    const cen = new DataView(new ArrayBuffer(46));
+    cen.setUint32(0, 0x02014b50, true);
+    cen.setUint16(4, 20, true);
+    cen.setUint16(6, 20, true);
+    cen.setUint16(8, 0x0800, true);
+    cen.setUint16(10, 0, true);
+    cen.setUint16(12, time, true);
+    cen.setUint16(14, date, true);
+    cen.setUint32(16, crc, true);
+    cen.setUint32(20, data.length, true);
+    cen.setUint32(24, data.length, true);
+    cen.setUint16(28, name.length, true);
+    cen.setUint32(42, offset, true);
+    central.push(cen.buffer, name);
+    offset += 30 + name.length + data.length;
+  }
+  const centralSize = central.reduce((s, c) => s + (c.byteLength ?? c.length), 0);
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true);
+  end.setUint16(8, entries.length, true);
+  end.setUint16(10, entries.length, true);
+  end.setUint32(12, centralSize, true);
+  end.setUint32(16, offset, true);
+  return new Blob([...chunks, ...central, end.buffer], { type: 'application/zip' });
+}
+
+/* ---------- Enregistrer dans Téléchargements ---------- */
+
+export async function saveBlob(blob, filename) {
+  const file = new File([blob], filename, { type: blob.type || 'application/octet-stream' });
+  const touch = window.matchMedia('(pointer: coarse)').matches;
+  // Sur téléphone, la feuille de partage permet « Enregistrer dans Fichiers ».
+  if (touch && navigator.canShare?.({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file], title: filename });
+      return;
+    } catch (err) {
+      if (err.name === 'AbortError') return;
+    }
+  }
+  const url = URL.createObjectURL(file);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  toast(`« ${filename} » enregistré dans tes téléchargements`);
+}
+
+/* ---------- Exports ---------- */
+
+export const FORMATS = [
+  { key: 'md', label: 'Markdown', hint: 'Texte avec titres et cases, photos et fichiers à côté', icon: 'notes' },
+  { key: 'html', label: 'Page web', hint: 'S’ouvre partout, photos incluses, imprimable en PDF', icon: 'web' },
+  { key: 'txt', label: 'Texte brut', hint: 'Le texte seul, sans photos', icon: 'text' },
+];
+
+async function buildEntries(notes, format, multi) {
+  const entries = [];
+  const usedNotes = new Set();
+  const usedAssets = new Set();
+  for (const note of notes) {
+    const base = uniqueName(safeName(store.noteTitle(note)), usedNotes);
+    if (format === 'md') {
+      const { md, assets } = noteToMarkdown(note, multi ? `pieces-jointes/${base}` : 'pieces-jointes', usedAssets);
+      entries.push({ name: `${base}.md`, data: md });
+      for (const a of assets) {
+        const f = await store.getFile(a.fileId);
+        if (f) entries.push({ name: a.path, data: f.blob });
+      }
+    } else if (format === 'html') {
+      entries.push({ name: `${base}.html`, data: await noteToHTML(note) });
+    } else {
+      entries.push({ name: `${base}.txt`, data: noteToText(note) });
+    }
+  }
+  return entries;
+}
+
+const MIME = { md: 'text/markdown', html: 'text/html', txt: 'text/plain' };
+
+export async function exportNotes(notes, format, { archiveName } = {}) {
+  if (!notes.length) return;
+  const busy = toast('Préparation de l’export…', { duration: 0 });
+  try {
+    const entries = await buildEntries(notes, format, notes.length > 1);
+    if (entries.length === 1) {
+      const e = entries[0];
+      await saveBlob(new Blob([e.data], { type: `${MIME[format]};charset=utf-8` }), e.name);
+    } else {
+      const zipName = archiveName || (notes.length === 1
+        ? `${safeName(store.noteTitle(notes[0]))}.zip`
+        : `Crescent - ${notes.length} notes - ${today()}.zip`);
+      await saveBlob(await makeZip(entries), zipName);
+    }
+  } catch (err) {
+    console.error(err);
+    toast('L’export n’a pas pu se faire. Réessaie, ou exporte moins de notes à la fois.', { duration: 6000 });
+  } finally {
+    busy.remove();
+  }
+}
+
+// Sauvegarde complète : toutes les notes en Markdown + les données brutes pour restaurer.
+export async function exportEverything() {
+  const busy = toast('Préparation de la sauvegarde…', { duration: 0 });
+  try {
+    const notes = await store.listNotes();
+    const entries = await buildEntries(notes, 'md', true);
+    const raw = { app: 'Crescent', version: 1, exportedAt: new Date().toISOString(), notes };
+    entries.push({ name: 'crescent-donnees.json', data: JSON.stringify(raw, null, 2) });
+    await saveBlob(await makeZip(entries), `Crescent - sauvegarde - ${today()}.zip`);
+  } catch (err) {
+    console.error(err);
+    toast('La sauvegarde n’a pas pu se faire.', { duration: 6000 });
+  } finally {
+    busy.remove();
+  }
+}

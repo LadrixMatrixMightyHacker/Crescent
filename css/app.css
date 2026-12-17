@@ -69,7 +69,7 @@ h1, h2, h3, p { margin: 0; }
   overflow-y: auto;
 }
 .brand { display: flex; align-items: center; gap: 14px; font-size: 24px; font-weight: 600; padding: 0 12px 10px; letter-spacing: -0.01em; }
-.brand-icon { width: 30px; height: 30px; color: var(--muted); }
+.brand-icon { width: 56px; height: 38px; }
 .nav { display: flex; flex-direction: column; gap: 4px; }
 .nav-link {
   display: flex; align-items: center; gap: 14px;
@@ -96,7 +96,7 @@ h1, h2, h3, p { margin: 0; }
 .page-title h1 { font-size: 34px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.15; }
 .page-title .sub { color: var(--muted); font-size: 16px; margin-top: 2px; }
 .mobile-moon { display: none; color: var(--muted); }
-.mobile-moon .icon { width: 36px; height: 36px; }
+.mobile-moon .icon { width: 48px; height: 33px; }
 .header-actions { display: flex; align-items: center; gap: 12px; flex: none; }
 
 .search {
@@ -254,6 +254,62 @@ a.card:hover { border-color: var(--line-2); background: #121214; }
 .block:hover .remove-btn, .remove-btn:focus-visible { opacity: 1; }
 @media (hover: none) { .remove-btn { opacity: 1; } }
 
+
+/* Titres dans les notes : trois niveaux, du plus grand au plus petit. */
+.block-heading { padding: 10px 0 2px; }
+.block-heading .block-input { font-weight: 700; letter-spacing: -0.01em; line-height: 1.25; }
+.block-h1 .block-input { font-size: 27px; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 5px; }
+.block-h2 .block-input { font-size: 22.5px; }
+.block-h3 .block-input { font-size: 19px; }
+
+/* Menus */
+.menu-layer { position: fixed; inset: 0; z-index: 55; }
+.menu {
+  position: fixed; min-width: 240px; background: var(--panel-2); border: 1px solid var(--line-2); border-radius: 14px;
+  padding: 6px; box-shadow: 0 16px 40px rgba(0, 0, 0, 0.6); display: flex; flex-direction: column;
+}
+.menu-item {
+  display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 9px; text-align: left; font-size: 16px;
+}
+.menu-item:hover, .menu-item:focus-visible { background: #222226; outline: none; }
+.menu-item.active { background: #26262b; }
+.menu-item .icon { width: 20px; height: 20px; color: var(--muted); }
+.menu-item > span:not(.icon):not(.menu-hint) { flex: 1; }
+.menu-hint { color: var(--faint); font-size: 13px; font-family: ui-monospace, Menlo, Consolas, monospace; }
+.menu-h1 > span:first-child { font-size: 22px; font-weight: 700; text-decoration: underline; text-underline-offset: 4px; }
+.menu-h2 > span:first-child { font-size: 19px; font-weight: 700; }
+.menu-h3 > span:first-child { font-size: 16.5px; font-weight: 700; }
+.menu-sep { height: 1px; background: var(--line-2); margin: 6px 4px; }
+
+.choices { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
+.choice {
+  display: flex; align-items: center; gap: 14px; text-align: left; padding: 14px; border-radius: 12px;
+  border: 1px solid var(--line-2); background: var(--panel);
+}
+.choice:hover { border-color: var(--muted); }
+.choice .icon { color: var(--muted); }
+.choice-text { display: flex; flex-direction: column; gap: 2px; }
+
+/* Sélection de notes pour l'export */
+.list-actions { display: flex; gap: 2px; }
+.note-row { position: relative; }
+.sel-box {
+  display: none; position: absolute; left: 12px; top: 50%; transform: translateY(-50%);
+  width: 24px; height: 24px; border-radius: 99px; border: 1.6px solid var(--muted);
+  align-items: center; justify-content: center; color: transparent;
+}
+.sel-box .icon { width: 15px; height: 15px; }
+.selecting .note-row { padding-left: 50px; }
+.selecting .sel-box { display: inline-flex; }
+.note-row.selected .sel-box { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+.selecting .note-row.selected { background: var(--panel-2); }
+.select-bar {
+  display: flex; gap: 8px; padding: 12px 4px 4px; border-top: 1px solid var(--line); background: var(--bg);
+}
+.select-bar .btn { height: 42px; padding: 0 14px; }
+.select-bar .btn-primary { flex: 1; }
+.select-bar .btn:disabled { opacity: 0.45; cursor: default; }
+
 /* ---------- Fenêtres, messages ---------- */
 
 .overlay {
@@ -348,6 +404,13 @@ a.card:hover { border-color: var(--line-2); background: #121214; }
   .editor-bar .back-btn { display: inline-flex; }
   .tool { border: 0; padding: 0 10px; height: 44px; }
   .tool > span:not(.icon) { display: none; }
+  .tool { padding: 0 8px; }
+  .editor-bar .icon-btn { width: 40px; }
+  .select-bar {
+    position: fixed; left: 0; right: 0; z-index: 32; padding: 10px 12px;
+    bottom: calc(var(--tabbar) + var(--safe-bottom));
+  }
+  .notes-view.selecting ~ .fab, body:has(.selecting) .fab { display: none; }
   .tool .icon { width: 24px; height: 24px; }
   .editor-page { padding: 18px 20px 140px; }
   .editor-title { font-size: 26px; }

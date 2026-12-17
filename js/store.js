@@ -30,6 +30,8 @@ function changed(type, id) {
 
 /* ---------- Notes ---------- */
 
+export const TEXTUAL = ['text', 'check', 'h1', 'h2', 'h3'];
+
 export function newBlock(type = 'text', extra = {}) {
   return { id: uid(), type, text: '', ...extra };
 }
@@ -86,12 +88,12 @@ export async function deleteNote(id) {
 
 export function isEmptyNote(note) {
   if (note.title.trim()) return false;
-  return note.blocks.every((b) => (b.type === 'text' || b.type === 'check') && !b.text.trim());
+  return note.blocks.every((b) => TEXTUAL.includes(b.type) && !b.text.trim());
 }
 
 export function noteText(note) {
   return note.blocks
-    .filter((b) => b.type === 'text' || b.type === 'check')
+    .filter((b) => TEXTUAL.includes(b.type))
     .map((b) => b.text)
     .join('\n');
 }

@@ -1,9 +1,10 @@
 // Crescent : structure de l'application, navigation et écrans.
-import { h, icon, longDate, shortDate, formatSize, debounce, toast } from './util.js';
+import { h, icon, longDate, shortDate, formatSize, debounce, toast, choiceSheet } from './util.js';
+import { exportNotes, exportEverything, FORMATS } from './export.js';
 import * as store from './store.js';
 import { createEditor } from './editor.js';
 
-export const APP_VERSION = '0.1.0';
+export const APP_VERSION = '0.2.0';
 
 const NAV = [
   { name: 'today', label: 'Aujourd’hui', icon: 'today' },
@@ -26,7 +27,7 @@ function navLink(item, extra) {
 }
 
 const sidebar = h('aside', { class: 'sidebar' },
-  h('div', { class: 'brand' }, icon('moon', 'brand-icon'), h('span', {}, 'crescent')),
+  h('div', { class: 'brand' }, icon('logo', 'brand-icon'), h('span', {}, 'crescent')),
   h('nav', { class: 'nav' },
     ...NAV.map((item) => navLink(item, item.name === 'notes' ? notesCount
       : item.name === 'today' ? null : h('span', { class: 'soon' }, 'bientôt'))),
@@ -105,7 +106,7 @@ async function newNote() {
 function pageHeader(titleText, sub, actions = []) {
   return h('header', { class: 'page-header' },
     h('div', { class: 'page-title' },
-      h('span', { class: 'mobile-moon' }, icon('moon')),
+      h('span', { class: 'mobile-moon' }, icon('logo', 'logo-mark')),
       h('div', {}, h('h1', {}, titleText), sub ? h('div', { class: 'sub' }, sub) : null),
     ),
     h('div', { class: 'header-actions' }, ...actions),
@@ -185,22 +186,32 @@ async function renderNotes(id) {
   const countEl = h('span', { class: 'muted' });
   const editorPane = h('section', { class: 'notes-editor-pane' });
   const search = searchBox((q) => { notesState.query = q; refreshList(); }, query);
+  const selCount = h('span', { class: 'sel-count' });
+  const selectBar = h('div', { class: 'select-bar', hidden: true },
+    h('button', { class: 'btn', onclick: () => setSelecting(false) }, 'Annuler'),
+    h('button', { class: 'btn', onclick: selectAllVisible }, 'Tout'),
+    h('button', { class: 'btn btn-primary', onclick: exportSelected }, icon('export'), h('span', {}, 'Exporter '), selCount),
+  );
 
   const view_ = h('div', { class: 'notes-view' },
     h('section', { class: 'notes-list-pane' },
       h('header', { class: 'list-header' },
         h('div', { class: 'page-title' },
-          h('span', { class: 'mobile-moon' }, icon('moon')),
+          h('span', { class: 'mobile-moon' }, icon('logo', 'logo-mark')),
           h('div', {}, h('h1', {}, 'Notes'), h('div', { class: 'sub' }, countEl)),
         ),
-        h('button', { class: 'icon-btn', 'aria-label': 'Nouvelle note', title: 'Nouvelle note', onclick: newNote }, icon('plus')),
+        h('div', { class: 'list-actions' },
+          h('button', { class: 'icon-btn', 'aria-label': 'Sélectionner des notes', title: 'Sélectionner pour exporter', onclick: () => setSelecting(true) }, icon('select')),
+          h('button', { class: 'icon-btn', 'aria-label': 'Nouvelle note', title: 'Nouvelle note', onclick: newNote }, icon('plus')),
+        ),
       ),
       search,
       list,
+      selectBar,
     ),
     editorPane,
   );
-  notesState = { query, list, countEl, editorPane, view: view_ };
+  notesState = { query, list, countEl, editorPane, view: view_, selecting: false, selected: new Set(), selectBar, selCount, visible: [] };
   main.replaceChildren(view_);
   await refreshList();
   await openNote(id);
@@ -217,6 +228,10 @@ async function refreshList() {
   if (!notesState) return;
   const all = await store.listNotes();
   const notes = all.filter((n) => matches(n, notesState.query));
+  notesState.visible = notes;
+  const alive = new Set(all.map((n) => n.id));
+  for (const id of notesState.selected) if (!alive.has(id)) notesState.selected.delete(id);
+  updateSelectBar();
   notesState.countEl.textContent = notesState.query
     ? `${notes.length} sur ${all.length}`
     : `${all.length} note${all.length > 1 ? 's' : ''}`;
@@ -229,7 +244,17 @@ async function refreshList() {
 function noteRow(note, active) {
   const s = store.noteStats(note);
   const excerpt = store.noteExcerpt(note);
-  return h('a', { class: `note-row ${active ? 'active' : ''}`, href: `#/notes/${note.id}`, dataset: { id: note.id } },
+  const selected = notesState?.selected.has(note.id);
+  const onclick = (e) => {
+    if (!notesState?.selecting) return;
+    e.preventDefault();
+    if (notesState.selected.has(note.id)) notesState.selected.delete(note.id);
+    else notesState.selected.add(note.id);
+    e.currentTarget.classList.toggle('selected', notesState.selected.has(note.id));
+    updateSelectBar();
+  };
+  return h('a', { class: `note-row ${active ? 'active' : ''} ${selected ? 'selected' : ''}`, href: `#/notes/${note.id}`, dataset: { id: note.id }, onclick },
+    h('span', { class: 'sel-box' }, icon('check')),
     h('div', { class: 'note-row-title' }, note.pinned ? icon('pin', 'pin-mark') : null, h('span', {}, store.noteTitle(note))),
     h('div', { class: 'note-row-sub' },
       h('span', { class: 'date' }, shortDate(note.updatedAt)),
@@ -271,6 +296,45 @@ async function openNote(id) {
   pane.replaceChildren(editor.el);
   markActive(id);
   editor.focusStart();
+}
+
+function setSelecting(on) {
+  if (!notesState) return;
+  notesState.selecting = on;
+  notesState.selected.clear();
+  notesState.view.classList.toggle('selecting', on);
+  notesState.list.querySelectorAll('.note-row.selected').forEach((r) => r.classList.remove('selected'));
+  updateSelectBar();
+}
+
+function updateSelectBar() {
+  if (!notesState) return;
+  notesState.selectBar.hidden = !notesState.selecting;
+  const n = notesState.selected.size;
+  notesState.selCount.textContent = n ? `(${n})` : '';
+  notesState.selectBar.querySelector('.btn-primary').disabled = !n;
+}
+
+function selectAllVisible() {
+  const ids = notesState.visible.map((n) => n.id);
+  const all = ids.every((id) => notesState.selected.has(id));
+  ids.forEach((id) => (all ? notesState.selected.delete(id) : notesState.selected.add(id)));
+  notesState.list.querySelectorAll('.note-row').forEach((r) => r.classList.toggle('selected', notesState.selected.has(r.dataset.id)));
+  updateSelectBar();
+}
+
+async function exportSelected() {
+  const all = await store.listNotes();
+  const notes = all.filter((n) => notesState.selected.has(n.id));
+  if (!notes.length) return;
+  const format = await choiceSheet({
+    title: notes.length > 1 ? `Exporter ${notes.length} notes` : 'Exporter cette note',
+    message: notes.length > 1 ? 'Tu recevras une archive .zip avec un fichier par note.' : null,
+    options: FORMATS,
+  });
+  if (!format) return;
+  await exportNotes(notes, format);
+  setSelecting(false);
 }
 
 function markActive(id) {
@@ -356,6 +420,12 @@ async function renderSettings() {
           h('p', { class: 'muted' }, 'Le navigateur peut, en cas de manque d’espace, effacer les données des sites. Installer Crescent sur l’écran d’accueil réduit fortement ce risque.'),
           h('button', { class: 'btn', onclick: async () => { await askPersistence(); renderSettings(); } }, 'Protéger mes données'),
         ),
+    ),
+    h('section', { class: 'panel settings' },
+      h('h2', {}, 'Exporter mes notes'),
+      h('p', { class: 'muted' }, 'Une archive .zip avec toutes tes notes en Markdown, leurs photos et fichiers, et une copie brute des données.'),
+      h('button', { class: 'btn', onclick: exportEverything }, icon('export'), 'Tout exporter'),
+      h('p', { class: 'muted small' }, 'Pour exporter seulement certaines notes, utilise le bouton de sélection dans la liste des notes, ou le menu ⋯ d’une note.'),
     ),
     h('section', { class: 'panel settings' },
       h('h2', {}, 'Synchronisation'),

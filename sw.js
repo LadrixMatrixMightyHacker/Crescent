@@ -1,6 +1,6 @@
 // Service worker : garde une copie de l'application sur l'appareil
 // pour qu'elle s'ouvre sans réseau.
-const VERSION = 'crescent-v0.1.0';
+const VERSION = 'crescent-v0.2.0';
 const FILES = [
   './',
   './index.html',
@@ -9,6 +9,7 @@ const FILES = [
   './js/app.js',
   './js/db.js',
   './js/editor.js',
+  './js/export.js',
   './js/store.js',
   './js/util.js',
   './icons/icon-192.png',
