@@ -1,0 +1,248 @@
+// Diagramme de Gantt : une ligne par tâche datée, regroupées par projet,
+// avec jalons, ligne du jour et avancement. Sur ordinateur, on déplace ou on
+// étire les barres à la souris.
+import { h, icon } from './util.js';
+import * as store from './store.js';
+import { projectIconSVG } from './projicons.js';
+import { taskSheet } from './tasks.js';
+
+const DAY = 86400000;
+const ZOOMS = [
+  { key: 'week', label: 'Semaines', dayW: 34 },
+  { key: 'month', label: 'Mois', dayW: 13 },
+  { key: 'quarter', label: 'Trimestres', dayW: 5 },
+];
+const MONTHS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
+const MONTHS_SHORT = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
+
+let zoom = window.matchMedia('(max-width: 899px)').matches ? 'month' : 'week';
+
+const toDate = (iso) => { const [y, m, d] = iso.split('-').map(Number); return new Date(y, m - 1, d); };
+const dayIndex = (iso, origin) => Math.round((toDate(iso) - origin) / DAY);
+
+function tile(project, cls = 'small') {
+  const el = h('span', { class: `ptile ${cls}`, html: projectIconSVG(project.icon) });
+  el.style.setProperty('--pc', store.projectColor(project));
+  return el;
+}
+
+// Début et fin affichés d'une tâche (une tâche avec une seule date dure un jour).
+function span(t) {
+  const a = t.start || t.due;
+  const b = t.due || t.start;
+  return a && b ? [a <= b ? a : b, a <= b ? b : a] : null;
+}
+
+export async function renderGantt(container, { filter, onFilter, header }) {
+  const projectsAll = await store.listProjects();
+  const projects = new Map(projectsAll.map((p) => [p.id, p]));
+  if (filter && !projects.has(filter)) filter = undefined;
+  const tasks = await store.listTasks(filter === undefined ? {} : { projectId: filter });
+  const dated = tasks.filter(span);
+  const undated = tasks.filter((t) => !span(t));
+  const refresh = () => renderGantt(container, { filter, onFilter, header });
+
+  const chipsBar = h('div', { class: 'filter-bar' },
+    h('button', { class: `filter ${filter === undefined ? 'active' : ''}`, onclick: () => onFilter(undefined) }, 'Tous'),
+    ...projectsAll.map((p) => h('button', { class: `filter ${filter === p.id ? 'active' : ''}`, onclick: () => onFilter(p.id) }, tile(p, 'mini'), p.name)),
+    h('button', { class: `filter ${filter === null ? 'active' : ''}`, onclick: () => onFilter(null) }, 'Sans projet'),
+  );
+  const zoomBar = h('div', { class: 'segmented zoom-bar' }, ...ZOOMS.map((z) => h('button', {
+    class: z.key === zoom ? 'active' : '', onclick: () => { zoom = z.key; refresh(); },
+  }, z.label)));
+
+  const page = h('div', { class: 'page gantt-page' },
+    header(async () => { if (await taskSheet(null, filter ? { projectId: filter, start: store.todayISO() } : { start: store.todayISO() })) refresh(); }),
+    h('div', { class: 'gantt-tools' }, chipsBar, zoomBar),
+  );
+
+  if (!dated.length) {
+    page.append(h('section', { class: 'panel empty' },
+      icon('gantt', 'empty-icon'),
+      h('p', {}, tasks.length ? 'Aucune tâche n’a encore de date.' : 'Aucune tâche pour l’instant.'),
+      h('p', { class: 'muted small' }, 'Donne une date de début et une échéance à tes tâches (dans l’onglet Tâches ou ici avec « Nouvelle tâche ») : elles apparaîtront sur le diagramme.'),
+    ));
+    container.replaceChildren(page);
+    return;
+  }
+
+  // Période affichée : de la première date (ou aujourd'hui) à la dernière, avec de la marge.
+  const today = store.todayISO();
+  let min = today;
+  let max = today;
+  for (const t of dated) { const [a, b] = span(t); if (a < min) min = a; if (b > max) max = b; }
+  const dayW = ZOOMS.find((z) => z.key === zoom).dayW;
+  const padBefore = zoom === 'week' ? 7 : zoom === 'month' ? 14 : 30;
+  const padAfter = zoom === 'week' ? 21 : zoom === 'month' ? 45 : 120;
+  const o = toDate(min);
+  const origin = new Date(o.getFullYear(), o.getMonth(), o.getDate() - padBefore);
+  if (zoom !== 'week') origin.setDate(1);
+  const days = dayIndex(max, origin) + padAfter;
+  const width = days * dayW;
+
+  // En-tête : mois, puis jours ou semaines.
+  const months = [];
+  const ticks = [];
+  for (let i = 0; i < days; i++) {
+    const d = new Date(origin.getFullYear(), origin.getMonth(), origin.getDate() + i);
+    if (i === 0 || d.getDate() === 1) months.push({ i, d });
+    if (zoom === 'week') ticks.push(h('span', { class: `tick ${d.getDay() === 0 || d.getDay() === 6 ? 'we' : ''}`, style: `left:${i * dayW}px;width:${dayW}px` }, String(d.getDate())));
+    else if (zoom === 'month' && d.getDay() === 1) ticks.push(h('span', { class: 'tick', style: `left:${i * dayW}px` }, String(d.getDate())));
+  }
+  const monthEls = months.map((m, k) => {
+    const end = k + 1 < months.length ? months[k + 1].i : days;
+    const label = zoom === 'quarter' ? `${MONTHS_SHORT[m.d.getMonth()]}${m.d.getMonth() === 0 || k === 0 ? ` ${m.d.getFullYear()}` : ''}` : `${MONTHS[m.d.getMonth()]} ${m.d.getFullYear()}`;
+    return h('span', { class: 'month', style: `left:${m.i * dayW}px;width:${(end - m.i) * dayW}px` }, h('span', {}, label.charAt(0).toUpperCase() + label.slice(1)));
+  });
+
+  // Fond : week-ends (vue semaines), séparations de mois, ligne du jour.
+  const grid = h('div', { class: 'gantt-grid', style: `width:${width}px` });
+  if (zoom === 'week') {
+    for (let i = 0; i < days; i++) {
+      const d = new Date(origin.getFullYear(), origin.getMonth(), origin.getDate() + i);
+      if (d.getDay() === 6) grid.append(h('span', { class: 'weekend', style: `left:${i * dayW}px;width:${dayW * 2}px` }));
+    }
+  }
+  for (const m of months) grid.append(h('span', { class: 'month-line', style: `left:${m.i * dayW}px` }));
+  const todayX = dayIndex(today, origin) * dayW;
+  grid.append(h('span', { class: 'today-line', style: `left:${todayX + dayW / 2}px` }));
+
+  // Lignes : un groupe par projet (puis « Sans projet »).
+  const groups = [];
+  const byProject = new Map();
+  for (const t of dated) {
+    const k = t.projectId || '';
+    if (!byProject.has(k)) byProject.set(k, []);
+    byProject.get(k).push(t);
+  }
+  for (const p of projectsAll) if (byProject.has(p.id)) groups.push({ project: p, list: byProject.get(p.id) });
+  if (byProject.has('')) groups.push({ project: null, list: byProject.get('') });
+
+  const rows = [];
+  for (const g of groups) {
+    g.list.sort((a, b) => span(a)[0].localeCompare(span(b)[0]) || span(a)[1].localeCompare(span(b)[1]));
+    const all = tasks.filter((t) => (t.projectId || '') === (g.project?.id || ''));
+    const pr = store.progress(all);
+    if (g.project) {
+      const a = g.list.map((t) => span(t)[0]).sort()[0];
+      const b = g.list.map((t) => span(t)[1]).sort().pop();
+      const x = dayIndex(a, origin) * dayW;
+      const w = (dayIndex(b, origin) - dayIndex(a, origin) + 1) * dayW;
+      const sum = h('div', { class: 'gbar summary', style: `left:${x}px;width:${w}px`, title: `${g.project.name} : ${pr.pct} %` }, h('span', { class: 'gfill', style: `width:${pr.pct}%` }));
+      sum.style.setProperty('--pc', store.projectColor(g.project));
+      rows.push(h('div', { class: 'grw group' },
+        h('a', { class: 'glabel', href: `#/gantt/${g.project.id}` }, tile(g.project, 'mini'), h('span', { class: 'gname' }, g.project.name), h('span', { class: 'gpct' }, `${pr.pct} %`)),
+        h('div', { class: 'gtrack', style: `width:${width}px` }, sum),
+      ));
+    } else if (groups.length > 1 || filter === null) {
+      rows.push(h('div', { class: 'grw group' }, h('div', { class: 'glabel' }, h('span', { class: 'gname muted' }, 'Sans projet')), h('div', { class: 'gtrack', style: `width:${width}px` })));
+    }
+    for (const t of g.list) rows.push(taskRow(t, g.project, origin, dayW, width, refresh));
+  }
+
+  const scroller = h('div', { class: 'gantt-scroll' },
+    h('div', { class: 'gantt-inner', style: `--label-w:var(--glabel-w);width:calc(var(--glabel-w) + ${width}px)` },
+      h('div', { class: 'grw ghead' },
+        h('div', { class: 'glabel head' }, h('span', { class: 'muted small' }, `${dated.length} tâche${dated.length > 1 ? 's' : ''}`)),
+        h('div', { class: 'gtrack', style: `width:${width}px` }, h('div', { class: 'months' }, ...monthEls), h('div', { class: 'ticks' }, ...ticks)),
+      ),
+      h('div', { class: 'gbody' }, h('div', { class: 'grid-wrap' }, grid), ...rows),
+    ),
+  );
+
+  page.append(scroller);
+  page.append(h('div', { class: 'gantt-legend muted small' },
+    h('span', {}, h('i', { class: 'lg todo' }), 'À faire'),
+    h('span', {}, h('i', { class: 'lg doing' }), 'En cours'),
+    h('span', {}, h('i', { class: 'lg done' }), 'Fait'),
+    h('span', {}, h('i', { class: 'lg ms' }), 'Jalon'),
+    h('span', {}, h('i', { class: 'lg today' }), 'Aujourd’hui'),
+    window.matchMedia('(hover: hover)').matches ? h('span', {}, 'Glisse une barre pour la déplacer, tire ses bords pour changer les dates.') : null,
+  ));
+  if (undated.length) {
+    page.append(h('details', { class: 'panel undated' },
+      h('summary', {}, `${undated.length} tâche${undated.length > 1 ? 's' : ''} sans date`),
+      h('div', { class: 'undated-list' }, ...undated.map((t) => h('button', { class: 'undated-item', onclick: async () => { if (await taskSheet(t)) refresh(); } },
+        t.projectId && projects.get(t.projectId) ? tile(projects.get(t.projectId), 'mini') : null, t.title))),
+    ));
+  }
+  container.replaceChildren(page);
+  // On place aujourd'hui vers la gauche de l'écran.
+  requestAnimationFrame(() => {
+    const label = scroller.querySelector('.glabel')?.offsetWidth || 0;
+    scroller.scrollLeft = Math.max(0, todayX - (scroller.clientWidth - label) * 0.25);
+  });
+}
+
+function taskRow(t, project, origin, dayW, width, refresh) {
+  const [a, b] = span(t);
+  const x0 = dayIndex(a, origin);
+  const len = dayIndex(b, origin) - x0 + 1;
+  const milestone = !!t.milestone;
+  const late = t.status !== 'done' && t.due && t.due < store.todayISO();
+  const bar = h('div', {
+    class: `gbar ${milestone ? 'milestone' : ''} s-${t.status} ${late ? 'late' : ''}`,
+    style: milestone ? `left:${(dayIndex(b, origin) + 0.5) * dayW}px` : `left:${x0 * dayW}px;width:${Math.max(len * dayW, 6)}px`,
+    title: `${t.title}\n${a === b ? a : `${a} → ${b}`}`,
+  },
+  milestone ? null : h('span', { class: 'handle l' }),
+  milestone ? null : h('span', { class: 'gbar-text' }, t.title),
+  milestone ? null : h('span', { class: 'handle r' }),
+  );
+  if (project) bar.style.setProperty('--pc', store.projectColor(project));
+  enableDrag(bar, t, dayW, refresh);
+  return h('div', { class: `grw task ${t.status === 'done' ? 'is-done' : ''}` },
+    h('button', { class: 'glabel', onclick: async () => { if (await taskSheet(t)) refresh(); } },
+      h('span', { class: `gdot s-${t.status}` }), h('span', { class: 'gname' }, t.title)),
+    h('div', { class: 'gtrack', style: `width:${width}px` }, bar, milestone ? h('span', { class: 'ms-label', style: `left:${(dayIndex(b, origin) + 1) * dayW + 8}px` }, t.title) : null),
+  );
+}
+
+// Glisser à la souris : la barre entière déplace les deux dates, un bord n'en change qu'une.
+function enableDrag(bar, t, dayW, refresh) {
+  let start = null;
+  bar.addEventListener('pointerdown', (e) => {
+    if (e.pointerType !== 'mouse' || e.button !== 0) return;
+    const mode = e.target.classList.contains('l') ? 'l' : e.target.classList.contains('r') ? 'r' : 'move';
+    start = { x: e.clientX, mode, left: bar.offsetLeft, width: bar.offsetWidth, moved: false };
+    bar.setPointerCapture(e.pointerId);
+    e.preventDefault();
+  });
+  bar.addEventListener('pointermove', (e) => {
+    if (!start) return;
+    const dx = e.clientX - start.x;
+    if (Math.abs(dx) > 3) start.moved = true;
+    const snap = Math.round(dx / dayW) * dayW;
+    if (start.mode === 'move') bar.style.left = `${start.left + snap}px`;
+    else if (start.mode === 'r') bar.style.width = `${Math.max(dayW, start.width + snap)}px`;
+    else {
+      const s = Math.min(snap, start.width - dayW);
+      bar.style.left = `${start.left + s}px`;
+      bar.style.width = `${start.width - s}px`;
+    }
+    bar.classList.toggle('dragging', start.moved);
+  });
+  const end = async (e) => {
+    if (!start) return;
+    const s = start;
+    start = null;
+    bar.classList.remove('dragging');
+    if (!s.moved) { if (await taskSheet(t)) refresh(); return; }
+    const delta = Math.round((e.clientX - s.x) / dayW);
+    if (!delta) { refresh(); return; }
+    const shift = (iso, n) => { const d = toDate(iso); d.setDate(d.getDate() + n); return store.todayISO(d); };
+    const [a, b] = span(t);
+    let na = a;
+    let nb = b;
+    if (s.mode === 'move') { na = shift(a, delta); nb = shift(b, delta); }
+    else if (s.mode === 'r') nb = shift(b, Math.max(delta, -(dayIndex(b, toDate(a)))));
+    else na = shift(a, Math.min(delta, dayIndex(b, toDate(a))));
+    t.start = na;
+    t.due = nb;
+    await store.saveTask(t);
+    refresh();
+  };
+  bar.addEventListener('pointerup', end);
+  bar.addEventListener('pointercancel', () => { start = null; bar.classList.remove('dragging'); refresh(); });
+}
+

@@ -7,8 +7,9 @@ import { createEditor } from './editor.js';
 import { PROJECT_ICONS, projectIconSVG } from './projicons.js';
 import * as sync from './sync.js';
 import { renderBoard, todayPanel, taskSheet, progressBar } from './tasks.js';
+import { renderGantt } from './gantt.js';
 
-export const APP_VERSION = '0.4.0';
+export const APP_VERSION = '0.5.0';
 
 const NAV = [
   { name: 'notes', label: 'Notes', icon: 'notes' },
@@ -38,7 +39,7 @@ const sidebar = h('aside', { class: 'sidebar' },
     ...NAV.map((item) => navLink(item,
       item.name === 'notes' ? notesCount
         : item.name === 'projects' ? projectsCount
-          : item.name === 'gantt' ? h('span', { class: 'soon' }, 'bientôt') : null)),
+          : null)),
   ),
   h('div', { class: 'sidebar-section' },
     h('div', { class: 'section-label' }, 'Projets'),
@@ -55,7 +56,7 @@ const tabbar = h('nav', { class: 'tabbar' },
     icon(item.icon), h('span', {}, item.label))),
 );
 
-const fab = h('button', { class: 'fab', 'aria-label': 'Nouveau', onclick: () => (view?.startsWith('tasks') ? newTaskFromFab() : newNote()) }, icon('plus'));
+const fab = h('button', { class: 'fab', 'aria-label': 'Nouveau', onclick: () => (view?.startsWith('tasks') || view?.startsWith('gantt') ? newTaskFromFab() : newNote()) }, icon('plus'));
 
 async function newTaskFromFab() {
   const { id } = parseHash();
@@ -96,7 +97,7 @@ async function route() {
   document.body.dataset.view = name;
   document.body.classList.toggle('editing', !!id);
 
-  const key = name === 'projects' && projectId ? `project:${projectId}` : name === 'tasks' ? `tasks:${id || ''}` : name;
+  const key = name === 'projects' && projectId ? `project:${projectId}` : name === 'tasks' || name === 'gantt' ? `${name}:${id || ''}` : name;
   if ((name === 'notes' || projectId) && view === key && notesState) {
     await openNote(id);
     return;
@@ -111,7 +112,7 @@ async function route() {
   if (name === 'projects') return renderProjects();
   if (name === 'settings') return renderSettings();
   if (name === 'tasks') return renderTasks(id);
-  if (name === 'gantt') return renderSoon('Gantt', 'gantt', 'Le diagramme de Gantt arrive à l’étape 4. Il sera calculé à partir des dates et de l’avancement de tes tâches.');
+  if (name === 'gantt') return renderGanttView(id);
   location.hash = '#/notes';
 }
 
@@ -696,16 +697,19 @@ async function renderTasks(id) {
   });
 }
 
-/* ---------- Écrans à venir ---------- */
+/* ---------- Gantt ---------- */
 
-function renderSoon(title, iconName, text) {
-  main.replaceChildren(h('div', { class: 'page' },
-    pageHeader(title, 'Bientôt disponible'),
-    h('section', { class: 'panel empty soon-panel' },
-      icon(iconName, 'empty-icon'),
-      h('p', {}, text),
-    ),
-  ));
+async function renderGanttView(id) {
+  const filter = id === 'none' ? null : id || undefined;
+  await renderGantt(main, {
+    filter,
+    onFilter: (f) => { location.hash = f === undefined ? '#/gantt' : `#/gantt/${f === null ? 'none' : f}`; },
+    header: (onNew) => pageHeader('Gantt', 'Tes tâches datées dans le temps', [
+      h('a', { class: 'btn wide-only', href: filter ? `#/tasks/${filter}` : '#/tasks' }, icon('tasks'), 'Tâches'),
+      h('a', { class: 'icon-btn narrow-only', href: '#/settings', 'aria-label': 'Réglages' }, icon('gear')),
+      h('button', { class: 'btn btn-primary wide-only', onclick: onNew }, icon('plus'), 'Nouvelle tâche'),
+    ]),
+  });
 }
 
 /* ---------- Réglages ---------- */
@@ -811,7 +815,10 @@ const onDataChange = debounce(async () => {
 }, 250);
 
 // Changement venu d'un autre appareil : on redessine aussi le tableau des tâches.
-sync.syncBus.addEventListener('pulled', () => { if (view?.startsWith('tasks')) renderTasks(parseHash().id); });
+sync.syncBus.addEventListener('pulled', () => {
+  if (view?.startsWith('tasks')) renderTasks(parseHash().id);
+  else if (view?.startsWith('gantt')) renderGanttView(parseHash().id);
+});
 store.bus.addEventListener('change', onDataChange);
 
 // Ligne d'état de la synchronisation (barre latérale).

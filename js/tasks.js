@@ -88,6 +88,7 @@ function taskCard(task, projects, { onChange, showProject = true, draggable = fa
     h('div', { class: 'task-meta' },
       task.status === 'doing' && !draggable ? h('span', { class: 'chip doing-chip' }, 'En cours') : null,
       showProject && project ? h('span', { class: 'chip project-chip' }, tile(project, 'mini'), project.name) : null,
+      task.milestone ? h('span', { class: 'chip', title: 'Jalon' }, '◆ Jalon') : null,
       dateChip(task),
       task.notes ? h('span', { class: 'chip', title: 'Description' }, icon('text')) : null,
     ),
@@ -125,6 +126,7 @@ export function taskSheet(task = null, defaults = {}) {
     }, s.label)));
     const start = h('input', { class: 'field', type: 'date', value: t.start || '' });
     const due = h('input', { class: 'field', type: 'date', value: t.due || '' });
+    const milestone = h('input', { type: 'checkbox', checked: !!t.milestone });
     const notes = h('textarea', { class: 'field', rows: '3', placeholder: 'Description, liens…' });
     notes.value = t.notes || '';
     const err = h('p', { class: 'form-error', hidden: true });
@@ -138,7 +140,12 @@ export function taskSheet(task = null, defaults = {}) {
         err.hidden = false;
         return;
       }
-      const fields = { title: title.value.trim(), projectId: project.value || null, status, start: start.value || null, due: due.value || null, notes: notes.value.trim() };
+      if (milestone.checked && !due.value && !start.value) {
+        err.textContent = 'Un jalon a besoin d’une date (l’échéance).';
+        err.hidden = false;
+        return;
+      }
+      const fields = { title: title.value.trim(), projectId: project.value || null, status, start: start.value || null, due: due.value || null, notes: notes.value.trim(), milestone: milestone.checked };
       if (isNew) await store.createTask(fields);
       else await store.saveTask(Object.assign(task, fields));
       close(true);
@@ -161,6 +168,7 @@ export function taskSheet(task = null, defaults = {}) {
           h('label', {}, h('span', { class: 'section-label' }, 'Début'), start),
           h('label', {}, h('span', { class: 'section-label' }, 'Échéance'), due),
         ),
+        h('label', { class: 'reveal' }, milestone, 'Jalon : une date clé, affichée en losange sur le Gantt'),
         h('div', { class: 'section-label' }, 'Description'), notes,
         err,
         h('div', { class: 'sheet-actions' },

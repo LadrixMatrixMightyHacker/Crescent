@@ -611,3 +611,88 @@ a.card:hover { border-color: var(--line-2); background: #121214; }
   .task-check { width: 26px; height: 26px; }
   body[data-view='tasks'] .fab { display: inline-flex; }
 }
+
+/* ---------- Gantt ---------- */
+.gantt-page { max-width: none; --glabel-w: 240px; }
+.gantt-tools { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.gantt-tools .filter-bar { flex: 1; min-width: 0; }
+.zoom-bar { flex: none; width: 330px; margin-top: 4px; }
+.zoom-bar button { height: 30px; }
+.gantt-scroll {
+  overflow: auto; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel);
+  max-height: calc(100vh - 260px); overscroll-behavior: contain;
+}
+.gantt-inner { position: relative; min-width: 100%; }
+.grw { display: flex; height: 38px; }
+.grw.group { height: 44px; }
+.glabel {
+  position: sticky; left: 0; z-index: 3; flex: none; width: var(--glabel-w); display: flex; align-items: center; gap: 8px;
+  padding: 0 14px; background: var(--panel); border-right: 1px solid var(--line); text-align: left; min-width: 0;
+}
+.grw.group .glabel { font-weight: 600; }
+.grw.task .glabel { padding-left: 22px; color: var(--muted); font-size: 14px; }
+.grw.task .glabel:hover { color: var(--text); }
+.grw.task.is-done .gname { text-decoration: line-through; }
+.gname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gpct { color: var(--muted); font-size: 13px; font-weight: 500; }
+.gdot { flex: none; width: 8px; height: 8px; border-radius: 99px; border: 1.5px solid var(--faint); }
+.gdot.s-doing { border-color: #9fc3ff; background: #9fc3ff55; }
+.gdot.s-done { border-color: var(--done); background: var(--done); }
+.gtrack { position: relative; flex: none; }
+.ghead { position: sticky; top: 0; z-index: 5; height: 52px; background: var(--panel); border-bottom: 1px solid var(--line); }
+.ghead .glabel { z-index: 6; }
+.months, .ticks { position: absolute; left: 0; right: 0; }
+.months { top: 0; height: 28px; }
+.ticks { top: 28px; height: 24px; }
+.month { position: absolute; top: 0; height: 28px; border-left: 1px solid var(--line); font-size: 13px; color: var(--text); font-weight: 600; }
+.month span { position: sticky; left: calc(var(--glabel-w) + 8px); padding-left: 8px; line-height: 28px; white-space: nowrap; }
+.tick { position: absolute; top: 0; font-size: 11px; color: var(--faint); text-align: center; line-height: 22px; }
+.tick.we { color: #4d4d54; }
+.gbody { position: relative; padding: 6px 0 14px; }
+.grid-wrap { position: absolute; top: 0; bottom: 0; left: var(--glabel-w); pointer-events: none; }
+.gantt-grid { position: relative; height: 100%; }
+.weekend { position: absolute; top: 0; bottom: 0; background: rgba(255, 255, 255, 0.025); }
+.month-line { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--line); }
+.today-line { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--today); opacity: 0.85; }
+.gbar {
+  position: absolute; top: 8px; height: 22px; border-radius: 7px; --pc: #8f96a3;
+  background: color-mix(in srgb, var(--pc) 22%, transparent); border: 1.5px solid color-mix(in srgb, var(--pc) 70%, transparent);
+  display: flex; align-items: center; overflow: hidden; cursor: grab; user-select: none; touch-action: pan-x pan-y;
+}
+.gbar.s-doing { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--pc) 55%, transparent) 0 6px, color-mix(in srgb, var(--pc) 35%, transparent) 6px 12px); }
+.gbar.s-done { background: color-mix(in srgb, var(--pc) 75%, transparent); border-color: transparent; opacity: 0.55; }
+.gbar.late { border-color: var(--late); }
+.gbar.dragging { cursor: grabbing; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5); z-index: 2; }
+.gbar-text { padding: 0 8px; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text); pointer-events: none; }
+.handle { position: absolute; top: 0; bottom: 0; width: 8px; cursor: ew-resize; z-index: 1; }
+.handle.l { left: 0; }
+.handle.r { right: 0; }
+.gbar.summary { top: 14px; height: 14px; border-radius: 4px; cursor: default; background: color-mix(in srgb, var(--pc) 18%, transparent); border: 0; }
+.gbar.summary .gfill { height: 100%; background: var(--pc); border-radius: 4px; }
+.gbar.milestone { width: 16px; height: 16px; top: 11px; margin-left: -8px; border-radius: 3px; transform: rotate(45deg); background: var(--pc); border: 2px solid var(--panel); overflow: visible; }
+.gbar.milestone.s-done { opacity: 0.55; }
+.gbar.milestone.late { background: var(--late); }
+.ms-label { position: absolute; top: 10px; font-size: 12px; color: var(--muted); white-space: nowrap; pointer-events: none; }
+.gantt-legend { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 12px; align-items: center; }
+.gantt-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.lg { display: inline-block; width: 18px; height: 10px; border-radius: 3px; border: 1.5px solid #8f96a3b0; background: #8f96a338; }
+.lg.doing { background: repeating-linear-gradient(135deg, #8f96a390 0 4px, #8f96a350 4px 8px); }
+.lg.done { background: #8f96a3c0; border-color: transparent; opacity: 0.6; }
+.lg.ms { width: 10px; height: 10px; transform: rotate(45deg); background: #8f96a3; border: 0; }
+.lg.today { width: 2px; height: 14px; background: var(--today); border: 0; border-radius: 0; }
+.undated { margin-top: 16px; padding: 14px 18px; }
+.undated summary { cursor: pointer; color: var(--muted); }
+.undated-list { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.undated-item { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--line); font-size: 14px; }
+
+@media (max-width: 899px) {
+  .gantt-page { --glabel-w: 132px; }
+  .gantt-tools { flex-direction: column; gap: 0; }
+  .gantt-tools .filter-bar { width: calc(100% + 32px); }
+  .zoom-bar { width: 100%; margin: 0 0 12px; }
+  .gantt-scroll { max-height: calc(100vh - 300px); margin: 0 -16px; border-radius: 0; border-left: 0; border-right: 0; }
+  .glabel { padding: 0 10px; font-size: 13px; }
+  .grw.task .glabel { padding-left: 12px; font-size: 13px; }
+  .gpct { display: none; }
+  body[data-view='gantt'] .fab { display: inline-flex; }
+}
