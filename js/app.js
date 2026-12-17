@@ -1,5 +1,5 @@
 // Crescent : structure de l'application, navigation et écrans.
-import { h, icon, longDate, shortDate, formatSize, debounce, toast, choiceSheet, confirmSheet, passwordSheet, openMenu } from './util.js';
+import { h, icon, longDate, shortDate, formatSize, debounce, toast, choiceSheet, confirmSheet, passwordSheet, openMenu, medal } from './util.js';
 import { exportNotes, exportEverything, FORMATS, restoreBackup, lastBackup } from './export.js';
 import * as store from './store.js';
 import * as lock from './lock.js';
@@ -9,7 +9,7 @@ import * as sync from './sync.js';
 import { renderBoard, taskSheet, progressBar } from './tasks.js';
 import { renderGantt, exitGanttFull } from './gantt.js';
 
-export const APP_VERSION = '0.9.2';
+export const APP_VERSION = '1.0.0';
 
 const NAV = [
   { name: 'notes', label: 'Notes', icon: 'notes' },
@@ -151,11 +151,36 @@ function isMac() {
   return /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 }
 
-export function projectTile(project, cls = '') {
+export function projectTile(project, cls = '', place = 0) {
   const color = store.projectColor(project);
   const tile = h('span', { class: `ptile ${cls}`, html: projectIconSVG(project.icon) });
   tile.style.setProperty('--pc', color);
+  if (place) tile.append(medal(place));
   return tile;
+}
+
+
+function stateChip(project, onclick) {
+  const st = store.projectState(project);
+  const el = h(onclick ? 'button' : 'span', { class: `state-chip st-${st.key}`, type: onclick ? 'button' : null, title: onclick ? 'Changer l’état du projet' : null, onclick }, h('i'), st.label);
+  el.style.setProperty('--sc', st.color);
+  return el;
+}
+
+async function chooseState(project) {
+  const key = await choiceSheet({
+    title: 'État du projet',
+    options: store.PROJECT_STATES.map((s) => {
+      const dot = h('span', { class: 'state-dot' });
+      dot.style.setProperty('--sc', s.color);
+      return { key: s.key, label: s.label + (store.projectState(project).key === s.key ? ' ✓' : ''), iconEl: dot };
+    }),
+  });
+  if (!key) return;
+  project.state = key;
+  await store.saveProject(project);
+  view = null;
+  route();
 }
 
 function chips(note) {
@@ -185,9 +210,11 @@ async function renderProject(projectId, id) {
     location.replace('#/projects');
     return;
   }
+  headPlace = (await store.listProjects()).findIndex((x) => x.id === project.id) + 1;
   await renderNoteSpace({ id, project });
 }
 
+let headPlace = 0;
 async function renderNoteSpace({ id, project = null }) {
   const query = pendingSearch ?? '';
   const focusSearch = pendingSearch !== null;
@@ -209,8 +236,8 @@ async function renderNoteSpace({ id, project = null }) {
   if (project) {
     head = h('header', { class: 'list-header project-header' },
       h('div', { class: 'project-head-row' },
-        projectTile(project, 'big'),
-        h('div', { class: 'project-title' }, h('h1', { title: project.name }, project.name), h('div', { class: 'sub' }, countEl)),
+        projectTile(project, 'big', headPlace),
+        h('div', { class: 'project-title' }, h('h1', { title: project.name }, project.name), h('div', { class: 'sub project-sub' }, stateChip(project, () => chooseState(project)), countEl)),
       ),
       h('div', { class: 'list-actions project-actions' },
         h('a', { class: 'icon-btn', href: `#/tasks/${project.id}`, 'aria-label': 'Tâches du projet', title: 'Tâches du projet' }, icon('tasks')),
@@ -600,14 +627,15 @@ async function renderProjects() {
   for (const n of await store.listNotes({ all: true })) if (n.projectId) counts.set(n.projectId, (counts.get(n.projectId) || 0) + 1);
   const allTasks = await store.listTasks();
   main.replaceChildren(h('div', { class: 'page' },
-    pageHeader('Projets', `${projects.length} projet${projects.length > 1 ? 's' : ''}`, [
+    pageHeader('Projets', projects.length > 1 ? `${projects.length} projets · touche une icône pour la faire monter au classement` : `${projects.length} projet`, [
       h('button', { class: 'btn btn-primary', onclick: createProjectFlow }, icon('plus'), h('span', { class: 'wide-inline' }, 'Nouveau projet')),
     ]),
     projects.length
-      ? h('div', { class: 'project-grid' }, ...projects.map((p) => h('a', { class: 'card project-card', href: `#/projects/${p.id}` },
-        projectTile(p, 'big'),
+      ? h('div', { class: 'project-grid' }, ...projects.map((p, i) => h('a', { class: `card project-card st-${store.projectState(p).key}`, href: `#/projects/${p.id}`, dataset: { id: p.id } },
+        promoteTile(p, i),
         h('div', { class: 'project-card-text' },
           h('h3', {}, p.name),
+          stateChip(p),
           h('p', { class: 'muted small' }, `${counts.get(p.id) || 0} note${(counts.get(p.id) || 0) > 1 ? 's' : ''} · ${shortDate(p.updatedAt)}`),
           projectProgress(p, allTasks.filter((t) => t.projectId === p.id)),
         ),
@@ -621,11 +649,35 @@ async function renderProjects() {
   ));
 }
 
-// Fenêtre de création / modification : nom, couleur, icône.
+// Toucher l'icône d'un projet le fait monter d'une place au classement.
+function promoteTile(p, i) {
+  const tile = projectTile(p, 'big promote', i + 1);
+  tile.title = i === 0 ? 'Premier du classement' : 'Toucher pour monter au classement';
+  tile.setAttribute('role', 'button');
+  tile.addEventListener('click', async (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (i === 0) { toast(`« ${p.name} » est déjà premier`); return; }
+    const place = await store.promoteProject(p.id);
+    toast(`« ${p.name} » passe ${place === 0 ? 'premier' : `${place + 1}e`} du classement`);
+    await renderProjects();
+    document.querySelector(`.project-card[data-id="${p.id}"] .ptile`)?.classList.add('bump');
+  });
+  return tile;
+}
+
+// Fenêtre de création / modification : nom, couleur, icône, état.
 function projectSheet(project = {}) {
   return new Promise((resolve) => {
     let color = project.color || 'ambre';
     let iconKey = project.icon || 'sunrise';
+    let state = project.id ? store.projectState(project).key : 'depart';
+    const statesEl = h('div', { class: 'state-choices' }, ...store.PROJECT_STATES.map((s) => {
+      const b = h('button', { type: 'button', class: `state-chip st-${s.key}`, dataset: { key: s.key }, onclick: () => { state = s.key; paintStates(); } }, h('i'), s.label);
+      b.style.setProperty('--sc', s.color);
+      return b;
+    }));
+    const paintStates = () => statesEl.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.key === state));
     const name = h('input', { class: 'field', placeholder: 'Nom du projet', value: project.name || '' });
     const preview = h('span', { class: 'ptile big' });
     const paint = () => {
@@ -650,11 +702,12 @@ function projectSheet(project = {}) {
     const overlay = h('div', { class: 'overlay', onclick: (e) => { if (e.target === overlay) close(null); } },
       h('form', {
         class: 'sheet wide', role: 'dialog', 'aria-modal': 'true',
-        onsubmit: (e) => { e.preventDefault(); close({ name: name.value.trim() || 'Nouveau projet', color, icon: iconKey }); },
+        onsubmit: (e) => { e.preventDefault(); close({ name: name.value.trim() || 'Nouveau projet', color, icon: iconKey, state }); },
       },
       h('div', { class: 'sheet-title-row' }, preview, h('h2', {}, project.id ? 'Modifier le projet' : 'Nouveau projet')),
       name,
       h('div', { class: 'section-label' }, 'Couleur'), colorsEl,
+      h('div', { class: 'section-label' }, 'État'), statesEl,
       h('div', { class: 'section-label' }, 'Icône'), iconsEl,
       h('div', { class: 'sheet-actions' },
         h('button', { class: 'btn', type: 'button', onclick: () => close(null) }, 'Annuler'),
@@ -663,6 +716,7 @@ function projectSheet(project = {}) {
     );
     document.body.append(overlay);
     paint();
+    paintStates();
     if (!project.id) name.focus();
   });
 }
@@ -784,8 +838,8 @@ async function renderSidebarProjects() {
   projectsCount.textContent = projects.length ? String(projects.length) : '';
   const { projectId } = parseHash();
   sidebarProjects.replaceChildren(...(projects.length
-    ? projects.slice(0, 12).map((p) => h('a', { class: `side-project ${p.id === projectId ? 'active' : ''}`, href: `#/projects/${p.id}`, dataset: { project: p.id } },
-      projectTile(p, 'small'), h('span', {}, p.name)))
+    ? projects.slice(0, 12).map((p, i) => h('a', { class: `side-project ${p.id === projectId ? 'active' : ''}`, href: `#/projects/${p.id}`, dataset: { project: p.id } },
+      projectTile(p, 'small', i + 1), h('span', {}, p.name)))
     : [h('p', { class: 'muted small' }, 'Transforme une note en projet depuis son menu ⋯, ou crée-en un dans Projets.')]));
 }
 

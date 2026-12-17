@@ -87,6 +87,11 @@ function sameDay(a, b) {
   return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
 }
 
+// Médaille du classement, en bas à gauche de l'icône : or, argent, bronze, puis un numéro.
+export function medal(place) {
+  return h('span', { class: `medal m${Math.min(place, 4)}`, title: `${place}${place === 1 ? 'er' : 'e'} au classement` }, String(place));
+}
+
 export function shortDate(ts) {
   const d = new Date(ts);
   const now = new Date();

@@ -182,6 +182,7 @@ export async function createProject(fields = {}) {
     name: 'Nouveau projet',
     color: 'ambre',
     icon: 'sunrise',
+    state: 'depart',
     createdAt: now,
     updatedAt: now,
     deleted: false,
@@ -198,9 +199,35 @@ export async function getProject(id) {
   return p && !p.deleted ? p : null;
 }
 
+// Classement : rang 1 en premier ; les projets pas encore classés viennent après.
 export async function listProjects() {
   const projects = (await db.getAll('projects')).filter((p) => !p.deleted);
-  return projects.sort((a, b) => b.updatedAt - a.updatedAt);
+  return projects.sort((a, b) => ((a.rank ?? 1e9) - (b.rank ?? 1e9)) || (b.createdAt || 0) - (a.createdAt || 0));
+}
+
+// Fait monter un projet d'une place. Renvoie sa nouvelle place (0 = premier).
+export async function promoteProject(id) {
+  const list = await listProjects();
+  const i = list.findIndex((p) => p.id === id);
+  if (i <= 0) return i;
+  [list[i - 1], list[i]] = [list[i], list[i - 1]];
+  for (let k = 0; k < list.length; k++) {
+    if (list[k].rank !== k + 1) { list[k].rank = k + 1; await saveProject(list[k]); }
+  }
+  return i - 1;
+}
+
+export const PROJECT_STATES = [
+  { key: 'depart', label: 'Départ', color: '#A6A6AE' },
+  { key: 'encours', label: 'En cours', color: '#5AA2F0' },
+  { key: 'pause', label: 'En pause', color: '#E5B84B' },
+  { key: 'bloque', label: 'Bloqué', color: '#F0645A' },
+  { key: 'termine', label: 'Terminé', color: '#6CC58E' },
+  { key: 'abandonne', label: 'Abandonné', color: '#6b6b72' },
+];
+// Les projets créés avant les états sont considérés « En cours ».
+export function projectState(project) {
+  return PROJECT_STATES.find((s) => s.key === (project?.state || 'encours')) || PROJECT_STATES[1];
 }
 
 export async function saveProject(project) {

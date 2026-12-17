@@ -1,7 +1,7 @@
 // Diagramme de Gantt : une ligne par tâche datée, regroupées par projet,
 // avec jalons, ligne du jour et avancement. Sur ordinateur, on déplace ou on
 // étire les barres à la souris.
-import { h, icon } from './util.js';
+import { h, icon, medal } from './util.js';
 import * as store from './store.js';
 import { projectIconSVG } from './projicons.js';
 import { taskSheet } from './tasks.js';
@@ -76,6 +76,20 @@ function tile(project, cls = 'small') {
   return el;
 }
 
+// Icône avec la médaille du classement, et pastille d'état.
+function rankTile(project) {
+  const el = tile(project, 'small');
+  el.append(medal(rankOf.get(project.id) || 0));
+  return el;
+}
+let rankOf = new Map();
+function stateDot(project) {
+  const st = store.projectState(project);
+  const el = h('span', { class: 'state-dot', title: st.label });
+  el.style.setProperty('--sc', st.color);
+  return el;
+}
+
 // Début et fin affichés d'une tâche (une tâche avec une seule date dure un jour).
 function span(t) {
   const a = t.start || t.due;
@@ -86,6 +100,7 @@ function span(t) {
 export async function renderGantt(container, { filter, onFilter, header }) {
   const projectsAll = await store.listProjects();
   const projects = new Map(projectsAll.map((p) => [p.id, p]));
+  rankOf = new Map(projectsAll.map((p, i) => [p.id, i + 1]));
   if (filter && !projects.has(filter)) filter = undefined;
   const tasks = await store.listTasks(filter === undefined ? {} : { projectId: filter });
   const refresh = () => renderGantt(container, { filter, onFilter, header });
@@ -222,7 +237,7 @@ export async function renderGantt(container, { filter, onFilter, header }) {
       sum.style.setProperty('--pc', store.projectColor(g.project));
       rows.push(h('div', { class: 'grw group' },
         h('div', { class: 'glabel' }, chev(`p:${g.project.id}`),
-          h('a', { class: 'gopen', href: `#/gantt/${g.project.id}` }, tile(g.project, 'mini'), h('span', { class: 'gname' }, g.project.name), h('span', { class: 'gpct' }, `${pr.pct} %`))),
+          h('a', { class: 'gopen', href: `#/gantt/${g.project.id}` }, rankTile(g.project), h('span', { class: 'gname' }, g.project.name), stateDot(g.project), h('span', { class: 'gpct' }, `${pr.pct} %`))),
         h('div', { class: 'gtrack', style: `width:${width}px` }, sum),
       ));
     } else if (groups.length > 1 || filter === null) {
