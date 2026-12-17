@@ -296,15 +296,42 @@ function isMilestoneBlock(note, b) {
 }
 const milestoneId = (blockId) => `ms-${blockId}`;
 
+// Une tâche liée à un titre de la note principale : son jalon est imposé par la note.
+export function milestoneFromNote(task) {
+  return !!(task.noteId && task.mainNote && !task.milestone);
+}
+
+// Jalons d'une liste de tâches, dans l'ordre : numéro du titre, puis date.
+export function sortMilestones(list) {
+  const num = (t) => { const m = /^(\d+)\./.exec(t.title || ''); return m ? Number(m[1]) : Infinity; };
+  return list.filter((t) => t.milestone).sort((a, b) => (num(a) - num(b))
+    || (a.due || a.start || '9999').localeCompare(b.due || b.start || '9999')
+    || (a.title || '').localeCompare(b.title || ''));
+}
+
+// Une fois : relie les cases à cocher déjà présentes à leur jalon.
+export async function linkExistingMilestones() {
+  if (await db.get('meta', 'msLinked')) return;
+  for (const n of await db.getAll('notes')) {
+    if (!n.deleted && !n.locked && n.projectId && n.role === 'main') await syncNoteTasks(n);
+  }
+  await db.put('meta', { key: 'msLinked', value: true });
+}
+
 export async function syncNoteTasks(note) {
   const live = !note.deleted && !note.locked;
   const wanted = new Map();
   const msNum = new Map();
+  // Dans la note principale, une case à cocher appartient au jalon (titre de
+  // niveau 1) qui la précède.
+  const msOf = new Map();
+  const isMain = note.role === 'main' && !!note.projectId;
   if (live) {
     let n = 0;
+    let curMs = null;
     for (const b of note.blocks || []) {
-      if (b.type === 'h1') n += 1;
-      if (isTaskBlock(note, b)) wanted.set(noteTaskId(b.id), b);
+      if (b.type === 'h1') { n += 1; curMs = isMilestoneBlock(note, b) ? milestoneId(b.id) : null; }
+      if (isTaskBlock(note, b)) { wanted.set(noteTaskId(b.id), b); msOf.set(b.id, curMs); }
       else if (isMilestoneBlock(note, b)) { wanted.set(milestoneId(b.id), b); msNum.set(b.id, n); }
     }
   }
@@ -323,12 +350,15 @@ export async function syncNoteTasks(note) {
       ...(cur && !cur.deleted ? cur : { id, createdAt: Date.now(), order: order++, notes: '' }),
       title: ms ? `${msNum.get(b.id)}. ${b.text.trim()}` : b.text.trim(), status,
       start: ms ? null : b.start || null, due: ms ? b.due || b.start || null : b.due || null,
-      milestone: ms, categoryId: note.categoryId || null,
+      milestone: ms, categoryId: note.categoryId || null, mainNote: isMain || undefined,
       projectId: note.projectId || null, noteId: note.id, blockId: b.id, deleted: false,
     };
+    if (ms) next.milestoneId = null;
+    else if (isMain) next.milestoneId = msOf.get(b.id) || null;
+    else if (cur && !cur.deleted && cur.projectId !== next.projectId) next.milestoneId = null;
     if (status === 'done' && !next.doneAt) next.doneAt = Date.now();
     if (status !== 'done') delete next.doneAt;
-    const same = cur && !cur.deleted && ['title', 'status', 'start', 'due', 'projectId', 'categoryId', 'milestone'].every((k) => (cur[k] ?? null) === (next[k] ?? null));
+    const same = cur && !cur.deleted && ['title', 'status', 'start', 'due', 'projectId', 'categoryId', 'milestone', 'milestoneId', 'mainNote'].every((k) => (cur[k] ?? null) === (next[k] ?? null));
     if (same) continue;
     next.updatedAt = Date.now();
     next.device = dev;

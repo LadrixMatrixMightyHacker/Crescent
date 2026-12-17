@@ -7,9 +7,9 @@ import { createEditor } from './editor.js';
 import { PROJECT_ICONS, projectIconSVG } from './projicons.js';
 import * as sync from './sync.js';
 import { renderBoard, taskSheet, progressBar } from './tasks.js';
-import { renderGantt } from './gantt.js';
+import { renderGantt, exitGanttFull } from './gantt.js';
 
-export const APP_VERSION = '0.8.0';
+export const APP_VERSION = '0.9.0';
 
 const NAV = [
   { name: 'notes', label: 'Notes', icon: 'notes' },
@@ -94,7 +94,7 @@ async function route() {
   document.querySelectorAll('[data-route]').forEach((a) => a.classList.toggle('active', a.dataset.route === name));
   document.querySelectorAll('[data-project]').forEach((a) => a.classList.toggle('active', a.dataset.project === projectId));
   document.body.dataset.view = name;
-  document.body.classList.toggle('editing', !!id);
+  document.body.classList.toggle('editing', !!id && (name === 'notes' || name === 'projects'));
 
   const key = name === 'projects' && projectId ? `project:${projectId}` : name === 'tasks' || name === 'gantt' ? `${name}:${id || ''}` : name;
   if ((name === 'notes' || projectId) && view === key && notesState) {
@@ -102,6 +102,7 @@ async function route() {
     return;
   }
   await closeEditor();
+  if (name !== 'gantt') exitGanttFull();
   view = key;
   main.scrollTop = 0;
   if (name === 'notes') return renderNotes(id);
@@ -799,7 +800,7 @@ async function renderTasks(id) {
   await renderBoard(main, {
     filter,
     onFilter: (f) => { location.hash = f === undefined ? '#/tasks' : `#/tasks/${f === null ? 'none' : f}`; },
-    header: (onNew) => pageHeader('Tâches', 'Par projet, par catégorie ou par statut', [
+    header: (onNew) => pageHeader('Tâches', 'Par projet, jalon, catégorie ou statut', [
       filter ? h('a', { class: 'btn wide-only', href: `#/projects/${filter}` }, icon('notes'), 'Notes du projet') : null,
       h('a', { class: 'icon-btn narrow-only', href: '#/settings', 'aria-label': 'Réglages' }, icon('gear')),
       h('button', { class: 'btn btn-primary wide-only', onclick: onNew }, icon('plus'), 'Nouvelle tâche'),
@@ -1031,4 +1032,5 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
 onDataChange();
 paintSync();
 route();
+store.linkExistingMilestones().catch((e) => console.warn(e));
 sync.start();

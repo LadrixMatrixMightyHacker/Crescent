@@ -17,6 +17,55 @@ const MONTHS_SHORT = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.',
 
 let zoom = window.matchMedia('(max-width: 899px)').matches ? 'month' : 'week';
 
+/* ----- Plein écran / vue horizontale -----
+   Sur téléphone, le Gantt passe en paysage : on demande au navigateur de
+   tourner l'écran (Android) ; sinon (iPhone, rotation bloquée) on tourne
+   l'affichage nous-mêmes. Tourner simplement le téléphone suffit aussi. */
+let full = false;
+let usedFullscreen = false;
+const coarse = () => window.matchMedia('(pointer: coarse)').matches;
+const portrait = () => window.innerHeight > window.innerWidth;
+
+function paintRotation() {
+  document.body.classList.toggle('gantt-rot', full && coarse() && portrait());
+  // Téléphone tourné à l'horizontale : le Gantt prend tout l'écran.
+  document.body.classList.toggle('gantt-land', coarse() && !portrait() && window.innerHeight <= 540);
+}
+
+async function enterFull(refresh) {
+  full = true;
+  document.body.classList.add('gantt-full');
+  paintRotation();
+  if (coarse()) {
+    try {
+      if (document.documentElement.requestFullscreen && !document.fullscreenElement) {
+        await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
+        usedFullscreen = true;
+      }
+      await screen.orientation?.lock?.('landscape');
+    } catch { /* pas pris en charge : l'affichage tourné prend le relais */ }
+    setTimeout(paintRotation, 400);
+  }
+  refresh();
+}
+
+export function exitGanttFull(refresh) {
+  if (!full) return;
+  full = false;
+  document.body.classList.remove('gantt-full', 'gantt-rot');
+  try { screen.orientation?.unlock?.(); } catch { /* rien */ }
+  if (usedFullscreen && document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  usedFullscreen = false;
+  refresh?.();
+}
+
+window.addEventListener('resize', paintRotation);
+document.addEventListener('fullscreenchange', () => {
+  if (!document.fullscreenElement && usedFullscreen && full) exitGanttFull(lastRefresh);
+});
+let lastRefresh = null;
+paintRotation();
+
 const toDate = (iso) => { const [y, m, d] = iso.split('-').map(Number); return new Date(y, m - 1, d); };
 const dayIndex = (iso, origin) => Math.round((toDate(iso) - origin) / DAY);
 
@@ -41,6 +90,7 @@ export async function renderGantt(container, { filter, onFilter, header }) {
   const dated = tasks.filter(span);
   const undated = tasks.filter((t) => !span(t));
   const refresh = () => renderGantt(container, { filter, onFilter, header });
+  lastRefresh = refresh;
 
   const chipsBar = h('div', { class: 'filter-bar' },
     h('button', { class: `filter ${filter === undefined ? 'active' : ''}`, onclick: () => onFilter(undefined) }, 'Tous'),
@@ -51,10 +101,15 @@ export async function renderGantt(container, { filter, onFilter, header }) {
     class: z.key === zoom ? 'active' : '', onclick: () => { zoom = z.key; refresh(); },
   }, z.label)));
 
-  const page = h('div', { class: 'page gantt-page' },
-    header(async () => { if (await taskSheet(null, filter ? { projectId: filter, start: store.todayISO() } : { start: store.todayISO() })) refresh(); }),
-    h('div', { class: 'gantt-tools' }, chipsBar, zoomBar),
-  );
+  // Bandeau compact : titre, filtres, zoom et boutons sur une seule ligne.
+  const hdr = header(async () => { if (await taskSheet(null, filter ? { projectId: filter, start: store.todayISO() } : { start: store.todayISO() })) refresh(); });
+  const actions = hdr.querySelector('.header-actions');
+  actions.prepend(full
+    ? h('button', { class: 'btn gantt-full-btn', onclick: () => exitGanttFull(refresh), title: 'Quitter le plein écran' }, icon('close'), h('span', { class: 'lbl' }, 'Quitter'))
+    : h('button', { class: 'btn gantt-full-btn', onclick: () => enterFull(refresh), title: 'Plein écran (à l’horizontale sur téléphone)' }, icon(coarse() ? 'rotate' : 'expand'), h('span', { class: 'lbl' }, coarse() ? 'Paysage' : 'Plein écran')));
+  hdr.insertBefore(h('div', { class: 'gantt-tools' }, chipsBar, zoomBar), actions);
+  hdr.classList.add('gantt-head');
+  const page = h('div', { class: 'page gantt-page' }, hdr);
 
   if (!dated.length) {
     page.append(h('section', { class: 'panel empty' },
@@ -121,6 +176,15 @@ export async function renderGantt(container, { filter, onFilter, header }) {
   const rows = [];
   for (const g of groups) {
     g.list.sort((a, b) => span(a)[0].localeCompare(span(b)[0]) || span(a)[1].localeCompare(span(b)[1]));
+    // Chaque jalon suivi de ses tâches, puis les tâches sans jalon.
+    const ms = store.sortMilestones(g.list);
+    if (ms.length) {
+      const ids = new Set(ms.map((m) => m.id));
+      const ordered = [];
+      for (const m of ms) ordered.push(m, ...g.list.filter((t) => !t.milestone && t.milestoneId === m.id));
+      ordered.push(...g.list.filter((t) => !t.milestone && !ids.has(t.milestoneId)));
+      g.list = ordered;
+    }
     const all = tasks.filter((t) => (t.projectId || '') === (g.project?.id || ''));
     const pr = store.progress(all);
     if (g.project) {
@@ -191,9 +255,9 @@ function taskRow(t, project, origin, dayW, width, refresh) {
   );
   if (project) bar.style.setProperty('--pc', store.projectColor(project));
   enableDrag(bar, t, dayW, refresh);
-  return h('div', { class: `grw task ${t.status === 'done' ? 'is-done' : ''}` },
+  return h('div', { class: `grw task ${t.status === 'done' ? 'is-done' : ''} ${milestone ? 'is-ms' : t.milestoneId ? 'in-ms' : ''}` },
     h('button', { class: 'glabel', onclick: async () => { if (await taskSheet(t)) refresh(); } },
-      h('span', { class: `gdot s-${t.status}` }), h('span', { class: 'gname' }, t.title)),
+      milestone ? h('span', { class: 'msd' }, '◆') : h('span', { class: `gdot s-${t.status}` }), h('span', { class: 'gname' }, t.title)),
     h('div', { class: 'gtrack', style: `width:${width}px` }, bar, milestone ? h('span', { class: 'ms-label', style: `left:${(dayIndex(b, origin) + 1) * dayW + 8}px` }, t.title) : null),
   );
 }

@@ -117,6 +117,7 @@ export function taskSheet(task = null, defaults = {}) {
     const projects = await store.listProjects();
 
     const title = h('input', { class: 'field task-title-input', placeholder: 'Titre de la tâche', value: t.title || '' });
+    const allTasks = await store.listTasks();
     const project = h('select', { class: 'field', disabled: !!t.noteId },
       h('option', { value: '' }, 'Sans projet'),
       ...projects.map((p) => h('option', { value: p.id, selected: p.id === t.projectId }, p.name)));
@@ -139,7 +140,20 @@ export function taskSheet(task = null, defaults = {}) {
       catWrap.hidden = !cats.length;
     };
     const catWrap = h('div', { class: 'stack-tight' }, h('div', { class: 'section-label' }, 'Catégorie'), category);
+    // Jalon de rattachement : imposé par la note principale pour ses cases à cocher.
+    const lockedMs = store.milestoneFromNote(t);
+    const parentMs = h('select', { class: 'field', disabled: lockedMs });
+    const msWrap = h('div', { class: 'stack-tight' }, h('div', { class: 'section-label' }, 'Jalon de rattachement'), parentMs,
+      lockedMs ? h('p', { class: 'muted small' }, 'Suit le titre sous lequel la case est écrite dans la note principale.') : null);
+    const paintMs = () => {
+      const list = store.sortMilestones(allTasks.filter((x) => x.projectId && x.projectId === project.value && x.id !== t.id));
+      parentMs.replaceChildren(h('option', { value: '' }, 'Aucun jalon'),
+        ...list.map((m) => h('option', { value: m.id, selected: m.id === t.milestoneId }, m.title)));
+      msWrap.hidden = !list.length || milestone.checked;
+    };
     project.addEventListener('change', paintCats);
+    project.addEventListener('change', paintMs);
+    milestone.addEventListener('change', paintMs);
     const notes = h('textarea', { class: 'field', rows: '3', placeholder: 'Description, liens…' });
     notes.value = t.notes || '';
     const err = h('p', { class: 'form-error', hidden: true });
@@ -160,6 +174,7 @@ export function taskSheet(task = null, defaults = {}) {
       }
       const fields = { title: title.value.trim(), projectId: project.value || null, status, start: start.value || null, due: due.value || null, notes: notes.value.trim(), milestone: milestone.checked, categoryId: (!catWrap.hidden && category.value) || null };
       if (t.noteId) delete fields.categoryId;
+      if (!lockedMs) fields.milestoneId = (!msWrap.hidden && parentMs.value) || null;
       if (isNew) await store.createTask(fields);
       else await store.saveTask(Object.assign(task, fields));
       close(true);
@@ -179,6 +194,7 @@ export function taskSheet(task = null, defaults = {}) {
         h('div', { class: 'section-label' }, 'Statut'), seg,
         h('div', { class: 'section-label' }, 'Projet'), project,
         catWrap,
+        msWrap,
         t.noteId ? h('p', { class: 'muted small linked-note' }, icon('notes'), fromHeading ? 'Titre de la note principale : jalon lié à la note. ' : 'Case à cocher d’une note : le titre, la case, les dates et la catégorie restent liés. ',
           h('a', { class: 'link', href: t.projectId ? `#/projects/${t.projectId}/${t.noteId}` : `#/notes/${t.noteId}`, onclick: () => close(false) }, 'Ouvrir la note')) : null,
         h('div', { class: 'date-row' },
@@ -198,6 +214,7 @@ export function taskSheet(task = null, defaults = {}) {
     );
     document.body.append(overlay);
     paintCats();
+    paintMs();
     if (isNew) title.focus();
   });
 }
@@ -205,7 +222,7 @@ export function taskSheet(task = null, defaults = {}) {
 /* ---------- Tableau (onglet Tâches) ---------- */
 
 let mobileCol = {};
-const viewMode = {}; // par projet : 'cat' (catégories) ou 'status'
+const viewMode = {}; // par projet : 'cat' (catégories), 'ms' (jalons) ou 'status'
 
 // filter : undefined = toutes, null = sans projet, sinon id de projet.
 export async function renderBoard(container, { filter, onFilter, header }) {
@@ -215,7 +232,12 @@ export async function renderBoard(container, { filter, onFilter, header }) {
   const refresh = () => renderBoard(container, { filter, onFilter, header });
   const project = filter ? projects.get(filter) : null;
   const cats = project?.categories || [];
-  const mode = cats.length ? (viewMode[filter] || 'cat') : 'status';
+  const milestones = filter ? store.sortMilestones(tasks) : [];
+  const msIds = new Set(milestones.map((m) => m.id));
+  const modes = [cats.length ? ['cat', 'Par catégorie'] : null, milestones.length ? ['ms', 'Par jalon'] : null, ['status', 'Par statut']].filter(Boolean);
+  let mode = viewMode[filter] || (cats.length ? 'cat' : 'status');
+  if (!modes.some(([k]) => k === mode)) mode = 'status';
+  const msOf = (t) => (msIds.has(t.milestoneId) ? t.milestoneId : null);
 
   const chipsBar = h('div', { class: 'filter-bar' },
     h('button', { class: `filter ${filter === undefined ? 'active' : ''}`, onclick: () => onFilter(undefined) }, 'Toutes'),
@@ -224,10 +246,9 @@ export async function renderBoard(container, { filter, onFilter, header }) {
   );
 
   const prog = store.progress(tasks);
-  const modeBar = cats.length ? h('div', { class: 'segmented mode-bar' },
-    h('button', { class: mode === 'cat' ? 'active' : '', onclick: () => { viewMode[filter] = 'cat'; refresh(); } }, 'Par catégorie'),
-    h('button', { class: mode === 'status' ? 'active' : '', onclick: () => { viewMode[filter] = 'status'; refresh(); } }, 'Par statut'),
-  ) : null;
+  const modeBar = modes.length > 1 ? h('div', { class: 'segmented mode-bar' }, ...modes.map(([k, label]) => h('button', {
+    class: mode === k ? 'active' : '', onclick: () => { viewMode[filter] = k; refresh(); },
+  }, label))) : null;
   const summary = filter && (prog || modeBar)
     ? h('div', { class: 'board-summary' },
       prog ? h('div', { class: 'progress-line' }, progressBar(prog.pct, project), h('span', { class: 'muted small' }, `${prog.pct} % · ${prog.done}/${prog.total} tâches faites`)) : h('span'),
@@ -239,18 +260,24 @@ export async function renderBoard(container, { filter, onFilter, header }) {
   const columns = mode === 'cat'
     ? [...cats.map((c) => ({ key: c.id, label: c.name, has: (t) => t.categoryId === c.id, fields: { categoryId: c.id } })),
       { key: 'none', label: 'Sans catégorie', has: (t) => !known.has(t.categoryId), fields: { categoryId: null } }]
-    : STATUS.map((st) => ({ key: st.key, label: st.label, has: (t) => t.status === st.key, fields: { status: st.key }, status: st.key }));
+    : mode === 'ms'
+      // Une colonne par jalon : le jalon est l'en-tête, ses tâches dessous.
+      ? [...milestones.map((m) => ({ key: m.id, label: m.title, ms: m, has: (t) => !t.milestone && msOf(t) === m.id, fields: { milestoneId: m.id } })),
+        { key: 'none', label: 'Sans jalon', has: (t) => !t.milestone && !msOf(t), fields: { milestoneId: null } }]
+      : STATUS.map((st) => ({ key: st.key, label: st.label, has: (t) => t.status === st.key, fields: { status: st.key }, status: st.key }));
+  // Vue par statut d'un projet avec jalons : les cartes sont rangées sous leur jalon.
+  const grouped = mode === 'status' && milestones.length > 0;
   const modeKey = `${filter}:${mode}`;
   if (!columns.some((c) => c.key === mobileCol[modeKey])) mobileCol[modeKey] = columns[0].key;
 
-  const tabs = h('div', { class: `board-tabs segmented ${columns.length > 3 ? 'scroll' : ''}` }, ...columns.map((c) => h('button', {
+  const tabs = h('div', { class: `board-tabs segmented ${columns.length > 3 || mode === 'ms' ? 'scroll' : ''}` }, ...columns.map((c) => h('button', {
     class: c.key === mobileCol[modeKey] ? 'active' : '', dataset: { key: c.key },
     onclick: () => {
       mobileCol[modeKey] = c.key;
       board.querySelectorAll('.col').forEach((el) => el.classList.toggle('show', el.dataset.key === c.key));
       tabs.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.key === c.key));
     },
-  }, c.label, h('span', { class: 'count' }, String(tasks.filter((t) => c.has(t) && (mode === 'status' || t.status !== 'done')).length)))));
+  }, c.label, h('span', { class: 'count' }, String(tasks.filter((t) => c.has(t) && (mode === 'status' ? !(grouped && t.milestone) : t.status !== 'done')).length)))));
 
   const defaults = filter ? { projectId: filter } : {};
   const sortTasks = (a, b) => ((a.status === 'done') - (b.status === 'done'))
@@ -258,7 +285,21 @@ export async function renderBoard(container, { filter, onFilter, header }) {
     || (a.due || '9999').localeCompare(b.due || '9999') || (a.order - b.order);
   const board = h('div', { class: `board ${columns.length > 3 ? 'many' : ''}` }, ...columns.map((c) => {
     const inCol = tasks.filter(c.has).sort(sortTasks);
-    const list = h('div', { class: 'col-list' }, ...inCol.map((t) => taskCard(t, projects, { onChange: refresh, showProject: !filter, draggable: true, statusChip: mode === 'cat' })));
+    const card = (t) => taskCard(t, projects, { onChange: refresh, showProject: !filter, draggable: true, statusChip: mode !== 'status' });
+    let list;
+    if (grouped) {
+      // Sous-titres par jalon : un jalon apparaît là où il a des tâches, et dans la colonne de son propre statut.
+      const parts = [];
+      for (const m of milestones) {
+        const mine = inCol.filter((t) => !t.milestone && msOf(t) === m.id);
+        if (mine.length || m.status === c.key) parts.push(msHead(m, refresh, []), ...mine.map(card));
+      }
+      const loose = inCol.filter((t) => !t.milestone && !msOf(t));
+      if (loose.length) parts.push(h('div', { class: 'ms-group-head plain' }, h('span', { class: 'ms-name' }, 'Sans jalon')), ...loose.map(card));
+      list = h('div', { class: 'col-list' }, ...parts);
+    } else {
+      list = h('div', { class: 'col-list' }, ...inCol.map(card));
+    }
     const quick = h('input', { class: 'quick-add', placeholder: '+ Ajouter une tâche', 'aria-label': `Ajouter une tâche dans ${c.label}` });
     quick.addEventListener('keydown', async (e) => {
       if (e.key !== 'Enter' || !quick.value.trim()) return;
@@ -268,8 +309,11 @@ export async function renderBoard(container, { filter, onFilter, header }) {
       container.querySelector(`.col[data-key="${c.key}"] .quick-add`)?.focus();
     });
     const open = inCol.filter((t) => t.status !== 'done').length;
+    const shown = grouped ? inCol.filter((t) => !t.milestone).length : inCol.length;
     const col = h('section', { class: `col col-${c.key} ${c.key === mobileCol[modeKey] ? 'show' : ''}`, dataset: { key: c.key } },
-      h('div', { class: 'col-head' }, h('h2', {}, c.label), h('span', { class: 'count' }, mode === 'cat' ? `${open}/${inCol.length}` : String(inCol.length))),
+      c.ms ? msColHead(c.ms, refresh, open, inCol.length)
+        : h('div', { class: 'col-head' }, h('h2', {}, c.label), h('span', { class: 'count' }, mode === 'status' ? String(shown) : `${open}/${inCol.length}`)),
+      c.ms ? h('div', { class: 'ms-mobile-head' }, msHead(c.ms, refresh, inCol)) : null,
       list,
       c.key === 'done' ? null : quick,
     );
@@ -282,6 +326,11 @@ export async function renderBoard(container, { filter, onFilter, header }) {
       if (!t || c.has(t)) return;
       if (mode === 'cat' && t.noteId) {
         toast('Cette tâche vient d’une note : elle suit la catégorie de sa note (menu ⋯ de la note > Catégorie).', { duration: 5000 });
+        return;
+      }
+      if (mode === 'ms' && t.milestone) { toast('Un jalon ne se range pas sous un autre jalon.'); return; }
+      if (mode === 'ms' && store.milestoneFromNote(t)) {
+        toast('Cette case est écrite dans la note principale : elle suit le titre sous lequel elle se trouve. Déplace-la dans la note.', { duration: 5000 });
         return;
       }
       Object.assign(t, c.fields);
@@ -299,6 +348,27 @@ export async function renderBoard(container, { filter, onFilter, header }) {
     tabs,
     board,
   ));
+}
+
+// En-tête d'un jalon : losange, titre, date ; un clic ouvre le jalon.
+function msMeta(m, list) {
+  const done = list.filter((t) => t.status === 'done').length;
+  return [
+    m.due || m.start ? h('span', { class: `ms-date-chip ${dueState(m)}` }, dayLabel(m.due || m.start)) : null,
+    list.length ? h('span', { class: 'count' }, `${done}/${list.length}`) : null,
+  ];
+}
+
+function msHead(m, refresh, list) {
+  return h('button', { class: `ms-group-head ${m.status === 'done' ? 'reached' : ''}`, title: 'Ouvrir le jalon', onclick: async () => { if (await taskSheet(m)) refresh(); } },
+    h('span', { class: 'msd' }, '◆'), h('span', { class: 'ms-name' }, m.title), ...msMeta(m, list));
+}
+
+function msColHead(m, refresh, open, total) {
+  return h('button', { class: `col-head ms-col-head ${m.status === 'done' ? 'reached' : ''}`, title: 'Ouvrir le jalon', onclick: async () => { if (await taskSheet(m)) refresh(); } },
+    h('span', { class: 'msd' }, '◆'), h('h2', {}, m.title),
+    m.due || m.start ? h('span', { class: `ms-date-chip ${dueState(m)}` }, dayLabel(m.due || m.start)) : null,
+    h('span', { class: 'count' }, `${open}/${total}`));
 }
 
 export function progressBar(pct, project) {
