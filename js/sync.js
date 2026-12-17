@@ -262,11 +262,12 @@ async function push() {
       headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
       body: JSON.stringify(rows),
     });
-    // Marque comme envoyé, sauf si l'objet a encore changé entre-temps.
+    // Retient quelle version le serveur a reçue (même si on a retapé entre-temps :
+    // la suite restera « à envoyer », mais on ne la prendra pas pour un conflit).
     for (const [kind, id, r] of batch) {
       const storeName = KINDS[kind];
       const cur = await db.get(storeName, kind === 'lock' ? 'lock' : id);
-      if (cur && cur.updatedAt === r.updatedAt) await db.put(storeName, { ...cur, syncedAt: r.updatedAt });
+      if (cur && cur.updatedAt >= r.updatedAt && (cur.syncedAt || 0) < r.updatedAt) await db.put(storeName, { ...cur, syncedAt: r.updatedAt });
     }
   }
   return dirty.length;
@@ -320,6 +321,7 @@ async function apply(kind, obj) {
     return true;
   }
   if (kind === 'note' && obj.updatedAt < local.updatedAt && isDirty(local) && obj.updatedAt > (local.syncedAt || 0)
+      && obj.device !== local.device
       && !local.deleted && !obj.deleted && !sameContent(local, obj)) {
     // L'autre appareil a modifié la note avant toi : ta version gagne, la sienne est gardée en copie.
     const now = Date.now();

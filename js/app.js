@@ -7,7 +7,7 @@ import { createEditor } from './editor.js';
 import { PROJECT_ICONS, projectIconSVG } from './projicons.js';
 import * as sync from './sync.js';
 
-export const APP_VERSION = '0.3.4';
+export const APP_VERSION = '0.3.5';
 
 const NAV = [
   { name: 'notes', label: 'Notes', icon: 'notes' },
@@ -237,6 +237,7 @@ async function renderNoteSpace({ id, project = null }) {
   const selectBar = h('div', { class: 'select-bar', hidden: true },
     h('button', { class: 'btn', onclick: () => setSelecting(false) }, 'Annuler'),
     h('button', { class: 'btn', onclick: selectAllVisible }, 'Tout'),
+    h('button', { class: 'btn btn-danger sel-delete', onclick: deleteSelected }, icon('trash'), h('span', {}, 'Supprimer')),
     h('button', { class: 'btn btn-primary', onclick: exportSelected }, icon('export'), h('span', {}, 'Exporter '), selCount),
   );
 
@@ -249,6 +250,7 @@ async function renderNoteSpace({ id, project = null }) {
       h('div', { class: 'list-actions' },
         h('button', { class: 'icon-btn', 'aria-label': 'Modifier le projet', title: 'Nom, couleur et icône', onclick: () => editProject(project) }, icon('edit')),
         h('button', { class: 'icon-btn', 'aria-label': 'Plus d’actions sur le projet', title: 'Plus d’actions', onclick: (e) => projectMenu(e.currentTarget, project) }, icon('more')),
+        h('button', { class: 'icon-btn', 'aria-label': 'Sélectionner des notes', title: 'Sélectionner (exporter ou supprimer)', onclick: () => setSelecting(true) }, icon('select')),
         h('button', { class: 'icon-btn', 'aria-label': 'Nouvelle note dans ce projet', title: 'Nouvelle note dans ce projet', onclick: () => newNote({ projectId: project.id }) }, icon('plus')),
       ),
     );
@@ -260,7 +262,7 @@ async function renderNoteSpace({ id, project = null }) {
       ),
       h('div', { class: 'list-actions' },
         h('a', { class: 'icon-btn narrow-only', href: '#/settings', 'aria-label': 'Réglages' }, icon('gear')),
-        h('button', { class: 'icon-btn', 'aria-label': 'Sélectionner des notes', title: 'Sélectionner pour exporter', onclick: () => setSelecting(true) }, icon('select')),
+        h('button', { class: 'icon-btn', 'aria-label': 'Sélectionner des notes', title: 'Sélectionner (exporter ou supprimer)', onclick: () => setSelecting(true) }, icon('select')),
         h('button', { class: 'icon-btn', 'aria-label': 'Nouvelle note', title: 'Nouvelle note', onclick: () => newNote() }, icon('plus')),
       ),
     );
@@ -433,6 +435,7 @@ function updateSelectBar() {
   const n = notesState.selected.size;
   notesState.selCount.textContent = n ? `(${n})` : '';
   notesState.selectBar.querySelector('.btn-primary').disabled = !n;
+  notesState.selectBar.querySelector('.sel-delete').disabled = !n;
 }
 
 function selectAllVisible() {
@@ -453,6 +456,25 @@ async function exportSelected() {
   });
   if (!format) return;
   await exportNotes(notes, format);
+  setSelecting(false);
+}
+
+async function deleteSelected() {
+  const notes = notesState.visible.filter((n) => notesState.selected.has(n.id));
+  if (!notes.length) return;
+  const ok = await confirmSheet({
+    title: notes.length > 1 ? `Supprimer ${notes.length} notes ?` : 'Supprimer cette note ?',
+    message: 'Elles seront supprimées sur tous tes appareils. Pense à les exporter avant si tu veux en garder une copie.',
+    confirm: 'Supprimer', danger: true,
+  });
+  if (!ok) return;
+  // On ferme d'abord la note ouverte, pour qu'elle ne soit pas réenregistrée après coup.
+  if (notes.some((n) => location.hash.includes(n.id))) {
+    location.hash = location.hash.replace(/\/[^/]+$/, '');
+    await new Promise((r) => setTimeout(r, 400));
+  }
+  for (const n of notes) await store.deleteNote(n.id);
+  toast(notes.length > 1 ? `${notes.length} notes supprimées` : 'Note supprimée');
   setSelecting(false);
 }
 
