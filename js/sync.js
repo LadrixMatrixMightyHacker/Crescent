@@ -263,9 +263,14 @@ async function apply(kind, obj) {
       });
     }
     if (kind === 'file') {
-      remote.blob = local.blob;
-      remote.uploaded = local.uploaded;
-      remote.needsBlob = !local.blob && !obj.deleted;
+      if ((obj.blobRev || 0) === (local.blobRev || 0)) {
+        remote.blob = local.blob;
+        remote.uploaded = local.uploaded;
+        remote.needsBlob = !local.blob && !obj.deleted;
+      } else {
+        // Contenu changé ailleurs (photo verrouillée ou déverrouillée) : on le recharge.
+        remote.needsBlob = !obj.deleted;
+      }
     }
     await db.put(storeName, remote);
     return true;
@@ -313,7 +318,9 @@ async function pull() {
   return changed;
 }
 
-const objectURL = (uid, id) => `${SUPABASE_URL}/storage/v1/object/files/${uid}/${id}`;
+// Chaque version du contenu a son propre chemin (évite de récupérer l'ancienne).
+const objectPath = (uid, f) => `${uid}/${f.id}${f.blobRev ? `-${f.blobRev}` : ''}`;
+const objectURL = (uid, f) => `${SUPABASE_URL}/storage/v1/object/files/${objectPath(uid, f)}`;
 
 async function pushFiles() {
   const uid = await userId();
@@ -325,13 +332,13 @@ async function pushFiles() {
       continue;
     }
     const data = await encryptBytes(key, new Uint8Array(await f.blob.arrayBuffer()));
-    await call(objectURL(uid, f.id), {
+    await call(objectURL(uid, f), {
       method: 'POST',
       headers: { 'Content-Type': 'application/octet-stream', 'x-upsert': 'true' },
       body: data,
     });
     const cur = await db.get('files', f.id);
-    await db.put('files', { ...cur, uploaded: true });
+    if (cur && (cur.blobRev || 0) === (f.blobRev || 0)) await db.put('files', { ...cur, uploaded: true });
     n += 1;
   }
   return n;
@@ -343,9 +350,10 @@ async function pullFiles() {
   for (const f of await db.getAll('files')) {
     if (!f.needsBlob || f.deleted) continue;
     try {
-      const r = await call(`${SUPABASE_URL}/storage/v1/object/authenticated/files/${uid}/${f.id}`);
+      const r = await call(`${SUPABASE_URL}/storage/v1/object/authenticated/files/${objectPath(uid, f)}`);
       const bytes = await decryptBytes(key, new Uint8Array(await r.arrayBuffer()));
       const cur = await db.get('files', f.id);
+      if (!cur || (cur.blobRev || 0) !== (f.blobRev || 0)) continue;
       await db.put('files', { ...cur, blob: new Blob([bytes], { type: f.mime }), needsBlob: false, uploaded: true });
       n += 1;
     } catch (err) {

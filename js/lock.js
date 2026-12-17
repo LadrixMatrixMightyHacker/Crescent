@@ -1,7 +1,7 @@
 // Notes verrouillées : un seul mot de passe pour toutes les notes verrouillées,
 // comme dans Notes sur iPhone. Le contenu est chiffré sur l'appareil.
 import * as db from './db.js';
-import { deriveKey, randomBytes, toB64, fromB64, makeVerifier, checkVerifier, encryptJSON, decryptJSON } from './crypto.js';
+import { deriveKey, randomBytes, toB64, fromB64, makeVerifier, checkVerifier, encryptJSON, decryptJSON, encryptBytes, decryptBytes } from './crypto.js';
 
 let key = null;
 let hiddenAt = 0;
@@ -54,6 +54,16 @@ export async function seal(blocks) {
 export async function open(sealed) {
   if (!key) throw new Error('locked');
   return decryptJSON(key, sealed);
+}
+
+export async function sealBytes(bytes) {
+  if (!key) throw new Error('locked');
+  return encryptBytes(key, bytes);
+}
+
+export async function openBytes(bytes) {
+  if (!key) throw new Error('locked');
+  return decryptBytes(key, bytes);
 }
 
 document.addEventListener('visibilitychange', () => {

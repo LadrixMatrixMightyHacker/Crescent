@@ -102,6 +102,7 @@ export async function saveNote(note) {
   }
   await db.put('notes', rec);
   changed('note', note.id);
+  await syncFileLocks(note);
   return note;
 }
 
@@ -265,17 +266,102 @@ export async function saveFile(blob, name, mime) {
   return file;
 }
 
+// Photos et fichiers d'une note verrouillée : chiffrés sur l'appareil avec le
+// mot de passe des notes verrouillées (nom compris), comme le texte.
+const fileIds = (blocks) => (blocks || []).filter((b) => b.fileId).map((b) => b.fileId);
+
+async function sealFile(id) {
+  const f = await db.get('files', id);
+  if (!f || f.sealed || !f.blob || f.deleted || !lock.isUnlocked()) return;
+  const now = Date.now();
+  const bytes = await lock.sealBytes(new Uint8Array(await f.blob.arrayBuffer()));
+  const info = await lock.seal({ name: f.name, mime: f.mime });
+  const cur = await db.get('files', id);
+  if (!cur || cur.sealed || cur.updatedAt !== f.updatedAt) return;
+  await db.put('files', {
+    ...cur, blob: new Blob([bytes], { type: 'application/octet-stream' }), sealed: true, info,
+    name: 'fichier', mime: 'application/octet-stream', blobRev: now, uploaded: false, updatedAt: now,
+  });
+  changed('file', id);
+}
+
+async function unsealFile(id) {
+  const f = await db.get('files', id);
+  if (!f || !f.sealed || !f.blob || f.deleted || !lock.isUnlocked()) return;
+  const now = Date.now();
+  const info = await lock.open(f.info);
+  const bytes = await lock.openBytes(new Uint8Array(await f.blob.arrayBuffer()));
+  const cur = await db.get('files', id);
+  if (!cur || !cur.sealed || cur.updatedAt !== f.updatedAt) return;
+  const { info: _i, ...rest } = cur;
+  await db.put('files', {
+    ...rest, blob: new Blob([bytes], { type: info.mime }), sealed: false,
+    name: info.name, mime: info.mime, blobRev: now, uploaded: false, updatedAt: now,
+  });
+  changed('file', id);
+}
+
+async function syncFileLocks(note) {
+  for (const id of fileIds(note.blocks)) {
+    try {
+      if (note.locked) await sealFile(id);
+      else await unsealFile(id);
+    } catch (err) {
+      console.warn('fichier', id, err);
+    }
+  }
+}
+
+// Rattrapage : chiffre les photos des notes verrouillées avant cette version.
+export async function sealLockedFiles() {
+  if (!lock.isUnlocked()) return;
+  for (const n of await db.getAll('notes')) {
+    if (!n.locked || !n.sealed || n.deleted) continue;
+    try {
+      await syncFileLocks({ locked: true, blocks: await lock.open(n.sealed) });
+    } catch (err) {
+      console.warn('note', n.id, err);
+    }
+  }
+}
+
 export async function getFile(id) {
   const f = await db.get('files', id);
-  return f && f.blob ? f : null;
+  if (!f || !f.blob) return null;
+  if (!f.sealed) return f;
+  if (!lock.isUnlocked()) return null;
+  try {
+    const info = await lock.open(f.info);
+    const bytes = await lock.openBytes(new Uint8Array(await f.blob.arrayBuffer()));
+    return { ...f, name: info.name, mime: info.mime, blob: new Blob([bytes], { type: info.mime }) };
+  } catch {
+    return null;
+  }
 }
 
 const urlCache = new Map();
 export async function fileURL(id) {
-  if (urlCache.has(id)) return urlCache.get(id);
+  const raw = await db.get('files', id);
+  if (!raw) return null;
+  const cacheKey = `${id}:${raw.blobRev || 0}`;
+  if (urlCache.has(cacheKey)) return urlCache.get(cacheKey).url;
   const f = await getFile(id);
   if (!f) return null;
   const url = URL.createObjectURL(f.blob);
-  urlCache.set(id, url);
+  urlCache.set(cacheKey, { url, sealed: !!raw.sealed });
   return url;
 }
+
+// Au verrouillage, on oublie les photos déchiffrées ; au déverrouillage, rattrapage.
+lock.lockBus.addEventListener('change', () => {
+  if (lock.isUnlocked()) {
+    sealLockedFiles();
+    return;
+  }
+  for (const [k, v] of urlCache) {
+    if (v.sealed) {
+      URL.revokeObjectURL(v.url);
+      urlCache.delete(k);
+    }
+  }
+});

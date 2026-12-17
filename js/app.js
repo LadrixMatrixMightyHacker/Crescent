@@ -7,7 +7,7 @@ import { createEditor } from './editor.js';
 import { PROJECT_ICONS, projectIconSVG } from './projicons.js';
 import * as sync from './sync.js';
 
-export const APP_VERSION = '0.3.0';
+export const APP_VERSION = '0.3.1';
 
 const NAV = [
   { name: 'notes', label: 'Notes', icon: 'notes' },
