@@ -1,8 +1,31 @@
 // Copier, coller et exporter des notes (Markdown, texte, page web, archive .zip).
 import * as store from './store.js';
 import { toast } from './util.js';
+import * as lock from './lock.js';
 
 const HEADING_MD = { h1: '## ', h2: '### ', h3: '#### ' };
+
+function letters(n) {
+  let s = '';
+  for (let x = n; x > 0; x = Math.floor((x - 1) / 26)) s = String.fromCharCode(65 + ((x - 1) % 26)) + s;
+  return s;
+}
+
+// Numérotation automatique des titres : 1, 1.1, 1.1.A
+export function numbering(blocks) {
+  let a = 0;
+  let b = 0;
+  let c = 0;
+  const map = new Map();
+  for (const bl of blocks) {
+    if (bl.type === 'h1') { a += 1; b = 0; c = 0; map.set(bl.id, `${a}`); }
+    else if (bl.type === 'h2') { b += 1; c = 0; map.set(bl.id, `${Math.max(a, 1)}.${b}`); }
+    else if (bl.type === 'h3') { c += 1; map.set(bl.id, `${Math.max(a, 1)}.${Math.max(b, 1)}.${letters(c)}`); }
+  }
+  return map;
+}
+
+
 
 /* ---------- Noms de fichiers ---------- */
 
@@ -35,11 +58,12 @@ export function today() {
 /* ---------- Texte brut (copier) ---------- */
 
 export function noteToText(note) {
+  const nums = numbering(note.blocks);
   const out = [];
   if (note.title.trim()) out.push(note.title.trim(), '');
   for (const b of note.blocks) {
     if (b.type === 'check') out.push(`${b.checked ? '☑' : '☐'} ${b.text}`);
-    else if (b.type === 'h1' || b.type === 'h2' || b.type === 'h3') out.push('', b.text);
+    else if (b.type === 'h1' || b.type === 'h2' || b.type === 'h3') out.push('', `${nums.get(b.id)} ${b.text}`);
     else if (b.type === 'image') out.push(`[Photo : ${b.name || 'photo'}]`);
     else if (b.type === 'file') out.push(`[Fichier : ${b.name}]`);
     else out.push(b.text);
@@ -111,21 +135,23 @@ export function textToBlocks(text) {
 
 function noteToMarkdown(note, assetDir, used) {
   const lines = [`# ${store.noteTitle(note)}`, ''];
+  const nums = numbering(note.blocks);
+  const it = (b, t) => (b.italic && t.trim() ? t.split('\n').map((l) => (l.trim() ? `*${l}*` : l)).join('\n') : t);
   const assets = [];
   let prev = null;
   for (const b of note.blocks) {
     if (b.type === 'check') {
-      lines.push(`- [${b.checked ? 'x' : ' '}] ${b.text}`);
+      lines.push(`- [${b.checked ? 'x' : ' '}] ${it(b, b.text)}`);
     } else {
       if (prev === 'check') lines.push('');
-      if (HEADING_MD[b.type]) lines.push(`${HEADING_MD[b.type]}${b.text}`, '');
+      if (HEADING_MD[b.type]) lines.push(`${HEADING_MD[b.type]}${nums.get(b.id)} ${it(b, b.text)}`, '');
       else if (b.type === 'image' || b.type === 'file') {
         const fname = uniqueName(safeName(b.name, b.type === 'image' ? 'photo.jpg' : 'fichier'), used);
         const path = `${assetDir}/${fname}`;
         assets.push({ path, fileId: b.fileId });
         const href = encodeURI(path);
         lines.push(b.type === 'image' ? `![${fname}](${href})` : `[${fname}](${href})`, '');
-      } else if (b.text.trim()) lines.push(b.text, '');
+      } else if (b.text.trim()) lines.push(it(b, b.text), '');
     }
     prev = b.type;
   }
@@ -148,23 +174,25 @@ function blobToDataURL(blob) {
 }
 
 async function noteToHTML(note) {
+  const nums = numbering(note.blocks);
+  const em = (b, html) => (b.italic ? `<em>${html}</em>` : html);
   const parts = [];
   let list = false;
   for (const b of note.blocks) {
     if (b.type !== 'check' && list) { parts.push('</ul>'); list = false; }
     if (b.type === 'check') {
       if (!list) { parts.push('<ul class="checks">'); list = true; }
-      parts.push(`<li class="${b.checked ? 'done' : ''}"><span class="box">${b.checked ? '✓' : ''}</span>${esc(b.text)}</li>`);
-    } else if (b.type === 'h1') parts.push(`<h2 class="h1">${esc(b.text)}</h2>`);
-    else if (b.type === 'h2') parts.push(`<h3 class="h2">${esc(b.text)}</h3>`);
-    else if (b.type === 'h3') parts.push(`<h4 class="h3">${esc(b.text)}</h4>`);
+      parts.push(`<li class="${b.checked ? 'done' : ''}"><span class="box">${b.checked ? '✓' : ''}</span>${em(b, esc(b.text))}</li>`);
+    } else if (b.type === 'h1') parts.push(`<h2 class="h1">${nums.get(b.id)} ${em(b, esc(b.text))}</h2>`);
+    else if (b.type === 'h2') parts.push(`<h3 class="h2">${nums.get(b.id)} ${em(b, esc(b.text))}</h3>`);
+    else if (b.type === 'h3') parts.push(`<h4 class="h3">${nums.get(b.id)} ${em(b, esc(b.text))}</h4>`);
     else if (b.type === 'image') {
       const f = await store.getFile(b.fileId);
       if (f) parts.push(`<figure><img src="${await blobToDataURL(f.blob)}" alt="${esc(b.name || 'Photo')}"></figure>`);
     } else if (b.type === 'file') {
       parts.push(`<p class="file">📎 ${esc(b.name)}</p>`);
     } else if (b.text.trim()) {
-      parts.push(`<p>${esc(b.text).replace(/\n/g, '<br>')}</p>`);
+      parts.push(`<p>${em(b, esc(b.text).replace(/\n/g, '<br>'))}</p>`);
     }
   }
   if (list) parts.push('</ul>');
@@ -176,7 +204,7 @@ async function noteToHTML(note) {
 <style>
 body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;max-width:720px;margin:40px auto;padding:0 20px;color:#141414;line-height:1.55;font-size:17px}
 h1{font-size:30px;margin:0 0 4px}.date{color:#777;font-size:14px;margin-bottom:28px}
-.h1{font-size:26px;text-decoration:underline;text-underline-offset:4px;margin:28px 0 8px}.h2{font-size:22px;margin:24px 0 6px}.h3{font-size:19px;margin:20px 0 6px}
+.h1{font-size:23px;text-decoration:underline;text-underline-offset:4px;margin:28px 0 8px}.h2{font-size:20px;margin:24px 0 6px}.h3{font-size:17px;font-style:italic;margin:20px 0 6px}
 p{margin:0 0 12px}ul.checks{list-style:none;padding:0;margin:0 0 12px}ul.checks li{display:flex;gap:10px;align-items:flex-start;margin:4px 0}
 .box{flex:none;width:18px;height:18px;border:1.5px solid #888;border-radius:5px;display:inline-flex;align-items:center;justify-content:center;font-size:13px;margin-top:3px}
 li.done{color:#999;text-decoration:line-through}li.done .box{background:#86c9a0;border-color:#86c9a0;color:#0b1a10}
@@ -299,7 +327,13 @@ async function buildEntries(notes, format, multi) {
   const entries = [];
   const usedNotes = new Set();
   const usedAssets = new Set();
-  for (const note of notes) {
+  let skipped = 0;
+  for (let note of notes) {
+    if (note.locked) {
+      // Une note verrouillée n'est exportée que si le verrou est ouvert.
+      if (!lock.isUnlocked()) { skipped += 1; continue; }
+      note = await store.openLocked({ ...note });
+    }
     const base = uniqueName(safeName(store.noteTitle(note)), usedNotes);
     if (format === 'md') {
       const { md, assets } = noteToMarkdown(note, multi ? `pieces-jointes/${base}` : 'pieces-jointes', usedAssets);
@@ -314,6 +348,7 @@ async function buildEntries(notes, format, multi) {
       entries.push({ name: `${base}.txt`, data: noteToText(note) });
     }
   }
+  if (skipped) toast(`${skipped} note${skipped > 1 ? 's verrouillées n’ont' : ' verrouillée n’a'} pas été exportée${skipped > 1 ? 's' : ''} : ouvre d’abord le verrou.`, { duration: 6000 });
   return entries;
 }
 
@@ -324,6 +359,7 @@ export async function exportNotes(notes, format, { archiveName } = {}) {
   const busy = toast('Préparation de l’export…', { duration: 0 });
   try {
     const entries = await buildEntries(notes, format, notes.length > 1);
+    if (!entries.length) return;
     if (entries.length === 1) {
       const e = entries[0];
       await saveBlob(new Blob([e.data], { type: `${MIME[format]};charset=utf-8` }), e.name);
@@ -345,9 +381,10 @@ export async function exportNotes(notes, format, { archiveName } = {}) {
 export async function exportEverything() {
   const busy = toast('Préparation de la sauvegarde…', { duration: 0 });
   try {
-    const notes = await store.listNotes();
+    const notes = await store.listNotes({ all: true });
+    const projects = await store.listProjects();
     const entries = await buildEntries(notes, 'md', true);
-    const raw = { app: 'Crescent', version: 1, exportedAt: new Date().toISOString(), notes };
+    const raw = { app: 'Crescent', version: 2, exportedAt: new Date().toISOString(), projects, notes };
     entries.push({ name: 'crescent-donnees.json', data: JSON.stringify(raw, null, 2) });
     await saveBlob(await makeZip(entries), `Crescent - sauvegarde - ${today()}.zip`);
   } catch (err) {

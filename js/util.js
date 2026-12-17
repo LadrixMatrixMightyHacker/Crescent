@@ -44,6 +44,15 @@ export const icons = {
   file: svg(P('M7 3.5h7.5L19 8v12.5H7Z') + P('M14.5 3.5V8H19')),
   download: svg(P('M12 4v11M7 10.5l5 5 5-5M5 20h14')),
   flag: svg(P('M6 21V4M6 4h11l-2 4 2 4H6')),
+  up: svg('<path d="M12 6.5 19 17H5Z" fill="currentColor" stroke-width="1.2"/>'),
+  down: svg('<path d="M12 17.5 5 7h14Z" fill="currentColor" stroke-width="1.2"/>'),
+  italic: svg(P('M10.5 5h7M6.5 19h7M14 5l-4 14'), 'stroke-width="2"'),
+  lock: svg('<rect x="5" y="10.5" width="14" height="10" rx="2.5"/>' + P('M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5M12 14.5v2.5')),
+  unlock: svg('<rect x="5" y="10.5" width="14" height="10" rx="2.5"/>' + P('M8.5 10.5V8a3.5 3.5 0 0 1 6.8-1.2M12 14.5v2.5')),
+  attach: svg(P('M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1')),
+  detach: svg(P('M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7M4 4l16 16')),
+  sync: svg(P('M19.5 12a7.5 7.5 0 0 1-13 5.1M4.5 12a7.5 7.5 0 0 1 13-5.1M17.5 3.5v3.4h-3.4M6.5 20.5v-3.4h3.4')),
+  edit: svg(P('m15 4.5 4.5 4.5L9 19.5l-5 1 1-5Z')),
   more: svg('<circle cx="5.5" cy="12" r="1.3" fill="currentColor"/><circle cx="12" cy="12" r="1.3" fill="currentColor"/><circle cx="18.5" cy="12" r="1.3" fill="currentColor"/>'),
   heading: '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><text x="12" y="17.5" text-anchor="middle" font-size="15" font-weight="700" fill="currentColor" font-family="-apple-system, Segoe UI, Roboto, sans-serif">Aa</text></svg>',
   text: svg(P('M5 7h14M5 12h14M5 17h9')),
@@ -241,12 +250,50 @@ export function choiceSheet({ title, message, options }) {
         h('h2', {}, title),
         message ? h('p', { class: 'muted' }, message) : null,
         h('div', { class: 'choices' }, ...options.map((o) => h('button', { class: 'choice', onclick: () => close(o.key) },
-          o.icon ? icon(o.icon) : null,
+          o.iconEl || (o.icon ? icon(o.icon) : null),
           h('span', { class: 'choice-text' }, h('strong', {}, o.label), o.hint ? h('span', { class: 'muted small' }, o.hint) : null),
         ))),
         h('div', { class: 'sheet-actions' }, h('button', { class: 'btn', onclick: () => close(null) }, 'Annuler')),
       ),
     );
     document.body.append(overlay);
+  });
+}
+
+// Demande un mot de passe (avec confirmation si on le crée). Renvoie le texte ou null.
+export function passwordSheet({ title, message, create = false, confirm = 'Valider', check }) {
+  return new Promise((resolve) => {
+    const err = h('p', { class: 'form-error', hidden: true });
+    const pw = h('input', { type: 'password', class: 'field', placeholder: 'Mot de passe', autocomplete: create ? 'new-password' : 'current-password' });
+    const pw2 = create ? h('input', { type: 'password', class: 'field', placeholder: 'Le retaper', autocomplete: 'new-password' }) : null;
+    const close = (v) => { overlay.remove(); resolve(v); };
+    const submit = async (e) => {
+      e?.preventDefault();
+      err.hidden = true;
+      if (!pw.value) return;
+      if (create && pw.value.length < 4) { err.textContent = 'Au moins 4 caractères.'; err.hidden = false; return; }
+      if (create && pw.value !== pw2.value) { err.textContent = 'Les deux mots de passe sont différents.'; err.hidden = false; return; }
+      if (check) {
+        btn.disabled = true;
+        const ok = await check(pw.value);
+        btn.disabled = false;
+        if (!ok) { err.textContent = 'Mot de passe incorrect.'; err.hidden = false; pw.select(); return; }
+      }
+      close(pw.value);
+    };
+    const btn = h('button', { class: 'btn btn-primary', type: 'submit' }, confirm);
+    const overlay = h('div', { class: 'overlay', onclick: (e) => { if (e.target === overlay) close(null); } },
+      h('form', { class: 'sheet', role: 'dialog', 'aria-modal': 'true', onsubmit: submit },
+        h('h2', {}, title),
+        message ? h('p', { class: 'muted' }, message) : null,
+        pw, pw2, err,
+        h('div', { class: 'sheet-actions' },
+          h('button', { class: 'btn', type: 'button', onclick: () => close(null) }, 'Annuler'),
+          btn,
+        ),
+      ),
+    );
+    document.body.append(overlay);
+    pw.focus();
   });
 }

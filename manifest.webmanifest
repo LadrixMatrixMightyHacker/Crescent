@@ -3,7 +3,7 @@
   "short_name": "Crescent",
   "description": "Mes notes et mes projets, sur tous mes appareils.",
   "lang": "fr",
-  "start_url": "./#/today",
+  "start_url": "./#/notes",
   "scope": "./",
   "display": "standalone",
   "background_color": "#000000",

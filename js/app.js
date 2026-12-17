@@ -1,24 +1,29 @@
 // Crescent : structure de l'application, navigation et écrans.
-import { h, icon, longDate, shortDate, formatSize, debounce, toast, choiceSheet } from './util.js';
+import { h, icon, longDate, shortDate, formatSize, debounce, toast, choiceSheet, confirmSheet, passwordSheet, openMenu } from './util.js';
 import { exportNotes, exportEverything, FORMATS } from './export.js';
 import * as store from './store.js';
+import * as lock from './lock.js';
 import { createEditor } from './editor.js';
+import { PROJECT_ICONS, projectIconSVG } from './projicons.js';
+import * as sync from './sync.js';
 
-export const APP_VERSION = '0.2.0';
+export const APP_VERSION = '0.3.0';
 
 const NAV = [
+  { name: 'notes', label: 'Notes', icon: 'notes' },
   { name: 'today', label: 'Aujourd’hui', icon: 'today' },
   { name: 'tasks', label: 'Tâches', icon: 'tasks' },
-  { name: 'notes', label: 'Notes', icon: 'notes' },
   { name: 'projects', label: 'Projets', icon: 'projects' },
   { name: 'gantt', label: 'Gantt', icon: 'gantt' },
 ];
-
 
 /* ---------- Squelette ---------- */
 
 const main = h('main', { class: 'main', id: 'main' });
 const notesCount = h('span', { class: 'count' });
+const projectsCount = h('span', { class: 'count' });
+const sidebarProjects = h('div', { class: 'side-projects' });
+const syncLine = h('div', { class: 'sync-line' });
 const offlinePill = h('div', { class: 'offline-pill', hidden: navigator.onLine }, 'Hors connexion · tout reste enregistré ici');
 
 function navLink(item, extra) {
@@ -29,14 +34,17 @@ function navLink(item, extra) {
 const sidebar = h('aside', { class: 'sidebar' },
   h('div', { class: 'brand' }, icon('logo', 'brand-icon'), h('span', {}, 'crescent')),
   h('nav', { class: 'nav' },
-    ...NAV.map((item) => navLink(item, item.name === 'notes' ? notesCount
-      : item.name === 'today' ? null : h('span', { class: 'soon' }, 'bientôt'))),
+    ...NAV.map((item) => navLink(item,
+      item.name === 'notes' ? notesCount
+        : item.name === 'projects' ? projectsCount
+          : item.name === 'today' ? null : h('span', { class: 'soon' }, 'bientôt'))),
   ),
   h('div', { class: 'sidebar-section' },
     h('div', { class: 'section-label' }, 'Projets'),
-    h('p', { class: 'muted small' }, 'Tes projets apparaîtront ici à l’étape 3.'),
+    sidebarProjects,
   ),
   h('div', { class: 'sidebar-bottom' },
+    syncLine,
     h('a', { href: '#/settings', class: 'nav-link', dataset: { route: 'settings' } }, icon('gear'), h('span', { class: 'label' }, 'Réglages')),
   ),
 );
@@ -46,7 +54,7 @@ const tabbar = h('nav', { class: 'tabbar' },
     icon(item.icon), h('span', {}, item.label))),
 );
 
-const fab = h('button', { class: 'fab', 'aria-label': 'Nouvelle note', onclick: newNote }, icon('plus'));
+const fab = h('button', { class: 'fab', 'aria-label': 'Nouvelle note', onclick: () => newNote() }, icon('plus'));
 
 document.body.append(h('div', { class: 'app' }, sidebar, main, tabbar, fab), offlinePill);
 
@@ -56,11 +64,13 @@ window.addEventListener('offline', () => { offlinePill.hidden = false; });
 /* ---------- Navigation ---------- */
 
 let editor = null;
-let view = null; // nom de l'écran affiché
+let view = null; // clé de l'écran affiché (« notes », « project:<id> »…)
 
 function parseHash() {
-  const parts = location.hash.replace(/^#\/?/, '').split('/');
-  return { name: parts[0] || 'today', id: parts[1] ? decodeURIComponent(parts[1]) : null };
+  const parts = location.hash.replace(/^#\/?/, '').split('/').map((p) => decodeURIComponent(p));
+  const name = parts[0] || 'notes';
+  if (name === 'projects') return { name, projectId: parts[1] || null, id: parts[2] || null };
+  return { name, id: parts[1] || null };
 }
 
 async function closeEditor() {
@@ -72,36 +82,46 @@ async function closeEditor() {
 }
 
 async function route() {
-  const { name, id } = parseHash();
+  const r = parseHash();
+  const { name, id, projectId } = r;
   document.querySelectorAll('[data-route]').forEach((a) => a.classList.toggle('active', a.dataset.route === name));
+  document.querySelectorAll('[data-project]').forEach((a) => a.classList.toggle('active', a.dataset.project === projectId));
   document.body.dataset.view = name;
-  document.body.classList.toggle('editing', name === 'notes' && !!id);
+  document.body.classList.toggle('editing', !!id);
 
-  if (name === 'notes' && view === 'notes') {
+  const key = name === 'projects' && projectId ? `project:${projectId}` : name;
+  if ((name === 'notes' || projectId) && view === key && notesState) {
     await openNote(id);
     return;
   }
   await closeEditor();
-  view = name;
+  view = key;
   main.scrollTop = 0;
-  if (name === 'today') return renderToday();
   if (name === 'notes') return renderNotes(id);
+  if (name === 'projects' && projectId) return renderProject(projectId, id);
+  notesState = null;
+  if (name === 'today') return renderToday();
+  if (name === 'projects') return renderProjects();
   if (name === 'settings') return renderSettings();
   if (name === 'tasks') return renderSoon('Tâches', 'tasks', 'Les tâches, avec leurs dates et leurs colonnes « à faire, en cours, terminé », arrivent à l’étape 3.');
-  if (name === 'projects') return renderSoon('Projets', 'projects', 'Les projets arrivent à l’étape 3, avec leurs tâches et leurs notes rattachées.');
   if (name === 'gantt') return renderSoon('Gantt', 'gantt', 'Le diagramme de Gantt arrive à l’étape 4. Il sera calculé à partir des dates et de l’avancement de tes tâches.');
-  location.hash = '#/today';
+  location.hash = '#/notes';
 }
 
 window.addEventListener('hashchange', route);
 
-async function newNote() {
-  const note = await store.createNote();
-  askPersistence();
-  location.hash = `#/notes/${note.id}`;
+function noteHref(note) {
+  return note.projectId && notesState?.projectId ? `#/projects/${note.projectId}/${note.id}` : `#/notes/${note.id}`;
 }
 
-/* ---------- Écran Aujourd’hui ---------- */
+async function newNote(fields = {}) {
+  const projectId = fields.projectId ?? notesState?.projectId ?? null;
+  const note = await store.createNote({ ...fields, projectId });
+  askPersistence();
+  location.hash = projectId ? `#/projects/${projectId}/${note.id}` : `#/notes/${note.id}`;
+}
+
+/* ---------- Éléments communs ---------- */
 
 function pageHeader(titleText, sub, actions = []) {
   return h('header', { class: 'page-header' },
@@ -123,28 +143,41 @@ function isMac() {
   return /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 }
 
+export function projectTile(project, cls = '') {
+  const color = store.projectColor(project);
+  const tile = h('span', { class: `ptile ${cls}`, html: projectIconSVG(project.icon) });
+  tile.style.setProperty('--pc', color);
+  return tile;
+}
+
+function chips(note) {
+  const s = store.noteStats(note);
+  return [
+    note.locked ? h('span', { class: 'chip' }, icon('lock')) : null,
+    s.checks ? h('span', { class: 'chip' }, icon('checklist'), `${s.checked}/${s.checks}`) : null,
+    s.images ? h('span', { class: 'chip' }, icon('photo'), String(s.images)) : null,
+    s.files ? h('span', { class: 'chip' }, icon('clip'), String(s.files)) : null,
+  ];
+}
+
 function noteCard(note) {
   const excerpt = store.noteExcerpt(note);
-  const s = store.noteStats(note);
   return h('a', { class: 'card note-card', href: `#/notes/${note.id}` },
     h('h3', {}, store.noteTitle(note)),
     excerpt ? h('p', { class: 'muted clamp' }, excerpt) : null,
-    h('div', { class: 'card-foot' },
-      h('span', { class: 'muted small' }, shortDate(note.updatedAt)),
-      s.checks ? h('span', { class: 'chip' }, icon('checklist'), `${s.checked}/${s.checks}`) : null,
-      s.images ? h('span', { class: 'chip' }, icon('photo'), String(s.images)) : null,
-      s.files ? h('span', { class: 'chip' }, icon('clip'), String(s.files)) : null,
-    ),
+    h('div', { class: 'card-foot' }, h('span', { class: 'muted small' }, shortDate(note.updatedAt)), ...chips(note)),
   );
 }
+
+/* ---------- Écran Aujourd’hui ---------- */
 
 async function renderToday() {
   const notes = await store.listNotes();
   const header = pageHeader('Aujourd’hui', longDate(), [
-    h('div', { class: 'wide-only' }, searchBox((q) => { location.hash = '#/notes'; pendingSearch = q; })),
+    h('div', { class: 'wide-only' }, searchBox((q) => { pendingSearch = q; location.hash = '#/notes'; })),
     h('a', { class: 'icon-btn narrow-only', href: '#/notes', 'aria-label': 'Rechercher', onclick: () => { pendingSearch = ''; } }, icon('search')),
     h('a', { class: 'icon-btn narrow-only', href: '#/settings', 'aria-label': 'Réglages' }, icon('gear')),
-    h('button', { class: 'btn btn-primary wide-only', onclick: newNote }, icon('plus'), 'Nouvelle note'),
+    h('button', { class: 'btn btn-primary wide-only', onclick: () => newNote() }, icon('plus'), 'Nouvelle note'),
   ]);
 
   const recent = notes.slice(0, 4);
@@ -155,7 +188,7 @@ async function renderToday() {
         h('div', { class: 'panel-head' }, h('h2', {}, 'Tâches')),
         h('div', { class: 'empty' },
           icon('tasks', 'empty-icon'),
-          h('p', {}, 'Les tâches et les projets arrivent à l’étape 3.'),
+          h('p', {}, 'Les tâches arrivent à l’étape 3.'),
           h('p', { class: 'muted small' }, 'Pour l’instant, tu peux faire tes listes dans une note avec des cases à cocher.'),
         ),
       ),
@@ -165,19 +198,33 @@ async function renderToday() {
           ? h('div', { class: 'cards' }, ...recent.map(noteCard))
           : h('div', { class: 'card empty' },
             h('p', {}, 'Aucune note pour l’instant.'),
-            h('button', { class: 'btn btn-primary', onclick: newNote }, icon('plus'), 'Créer ma première note'),
+            h('button', { class: 'btn btn-primary', onclick: () => newNote() }, icon('plus'), 'Créer ma première note'),
           ),
       ),
     ),
   ));
 }
 
-/* ---------- Écran Notes ---------- */
+/* ---------- Liste de notes + éditeur (Notes et page d’un projet) ---------- */
 
 let pendingSearch = null;
 let notesState = null;
 
 async function renderNotes(id) {
+  await renderNoteSpace({ id });
+}
+
+async function renderProject(projectId, id) {
+  const project = await store.getProject(projectId);
+  if (!project) {
+    toast('Ce projet n’existe plus.');
+    location.replace('#/projects');
+    return;
+  }
+  await renderNoteSpace({ id, project });
+}
+
+async function renderNoteSpace({ id, project = null }) {
   const query = pendingSearch ?? '';
   const focusSearch = pendingSearch !== null;
   pendingSearch = null;
@@ -193,57 +240,80 @@ async function renderNotes(id) {
     h('button', { class: 'btn btn-primary', onclick: exportSelected }, icon('export'), h('span', {}, 'Exporter '), selCount),
   );
 
-  const view_ = h('div', { class: 'notes-view' },
-    h('section', { class: 'notes-list-pane' },
-      h('header', { class: 'list-header' },
-        h('div', { class: 'page-title' },
-          h('span', { class: 'mobile-moon' }, icon('logo', 'logo-mark')),
-          h('div', {}, h('h1', {}, 'Notes'), h('div', { class: 'sub' }, countEl)),
-        ),
-        h('div', { class: 'list-actions' },
-          h('button', { class: 'icon-btn', 'aria-label': 'Sélectionner des notes', title: 'Sélectionner pour exporter', onclick: () => setSelecting(true) }, icon('select')),
-          h('button', { class: 'icon-btn', 'aria-label': 'Nouvelle note', title: 'Nouvelle note', onclick: newNote }, icon('plus')),
-        ),
+  let head;
+  if (project) {
+    head = h('header', { class: 'list-header project-header' },
+      h('a', { class: 'icon-btn back-projects', href: '#/projects', 'aria-label': 'Tous les projets' }, icon('back')),
+      projectTile(project, 'big'),
+      h('div', { class: 'project-title' }, h('h1', {}, project.name), h('div', { class: 'sub' }, countEl)),
+      h('div', { class: 'list-actions' },
+        h('button', { class: 'icon-btn', 'aria-label': 'Modifier le projet', title: 'Nom, couleur et icône', onclick: () => editProject(project) }, icon('edit')),
+        h('button', { class: 'icon-btn', 'aria-label': 'Plus d’actions sur le projet', title: 'Plus d’actions', onclick: (e) => projectMenu(e.currentTarget, project) }, icon('more')),
+        h('button', { class: 'icon-btn', 'aria-label': 'Nouvelle note dans ce projet', title: 'Nouvelle note dans ce projet', onclick: () => newNote({ projectId: project.id }) }, icon('plus')),
       ),
-      search,
-      list,
-      selectBar,
-    ),
+    );
+  } else {
+    head = h('header', { class: 'list-header' },
+      h('div', { class: 'page-title' },
+        h('span', { class: 'mobile-moon' }, icon('logo', 'logo-mark')),
+        h('div', {}, h('h1', {}, 'Notes'), h('div', { class: 'sub' }, countEl)),
+      ),
+      h('div', { class: 'list-actions' },
+        h('a', { class: 'icon-btn narrow-only', href: '#/settings', 'aria-label': 'Réglages' }, icon('gear')),
+        h('button', { class: 'icon-btn', 'aria-label': 'Sélectionner des notes', title: 'Sélectionner pour exporter', onclick: () => setSelecting(true) }, icon('select')),
+        h('button', { class: 'icon-btn', 'aria-label': 'Nouvelle note', title: 'Nouvelle note', onclick: () => newNote() }, icon('plus')),
+      ),
+    );
+  }
+
+  const view_ = h('div', { class: `notes-view ${project ? 'in-project' : ''}` },
+    h('section', { class: 'notes-list-pane' }, head, search, list, selectBar),
     editorPane,
   );
-  notesState = { query, list, countEl, editorPane, view: view_, selecting: false, selected: new Set(), selectBar, selCount, visible: [] };
+  notesState = {
+    query, list, countEl, editorPane, view: view_, selecting: false, selected: new Set(), selectBar, selCount, visible: [],
+    projectId: project?.id || null, project,
+  };
   main.replaceChildren(view_);
   await refreshList();
+  // Sur grand écran, la page d'un projet ouvre directement sa note principale.
+  if (!id && project && window.matchMedia('(min-width: 900px)').matches) {
+    const mainNote = notesState.visible.find((n) => n.role === 'main');
+    if (mainNote) { location.replace(`#/projects/${project.id}/${mainNote.id}`); return; }
+  }
   await openNote(id);
   if (focusSearch) search.querySelector('input').focus();
 }
 
 function matches(note, q) {
   if (!q) return true;
-  const hay = `${note.title}\n${store.noteText(note)}`.toLocaleLowerCase('fr');
+  const hay = `${note.title}\n${note.locked ? '' : store.noteText(note)}`.toLocaleLowerCase('fr');
   return q.toLocaleLowerCase('fr').split(/\s+/).filter(Boolean).every((w) => hay.includes(w));
 }
 
 async function refreshList() {
   if (!notesState) return;
-  const all = await store.listNotes();
+  const all = await store.listNotes({ projectId: notesState.projectId || undefined });
   const notes = all.filter((n) => matches(n, notesState.query));
   notesState.visible = notes;
   const alive = new Set(all.map((n) => n.id));
-  for (const id of notesState.selected) if (!alive.has(id)) notesState.selected.delete(id);
+  for (const nid of notesState.selected) if (!alive.has(nid)) notesState.selected.delete(nid);
   updateSelectBar();
   notesState.countEl.textContent = notesState.query
     ? `${notes.length} sur ${all.length}`
     : `${all.length} note${all.length > 1 ? 's' : ''}`;
   const activeId = editor?.note.id;
+  const empty = notesState.projectId
+    ? 'Aucune note dans ce projet. Appuie sur + pour en écrire une.'
+    : 'Aucune note. Appuie sur + pour commencer.';
   notesState.list.replaceChildren(...(notes.length ? notes.map((n) => noteRow(n, n.id === activeId)) : [
-    h('p', { class: 'muted empty-list' }, notesState.query ? 'Aucune note ne correspond.' : 'Aucune note. Appuie sur + pour commencer.'),
+    h('p', { class: 'muted empty-list' }, notesState.query ? 'Aucune note ne correspond.' : empty),
   ]));
 }
 
 function noteRow(note, active) {
-  const s = store.noteStats(note);
   const excerpt = store.noteExcerpt(note);
+  const s = store.noteStats(note);
   const selected = notesState?.selected.has(note.id);
   const onclick = (e) => {
     if (!notesState?.selecting) return;
@@ -253,18 +323,19 @@ function noteRow(note, active) {
     e.currentTarget.classList.toggle('selected', notesState.selected.has(note.id));
     updateSelectBar();
   };
-  return h('a', { class: `note-row ${active ? 'active' : ''} ${selected ? 'selected' : ''}`, href: `#/notes/${note.id}`, dataset: { id: note.id }, onclick },
+  const badges = chips(note).filter(Boolean);
+  return h('a', { class: `note-row ${active ? 'active' : ''} ${selected ? 'selected' : ''}`, href: noteHref(note), dataset: { id: note.id }, onclick },
     h('span', { class: 'sel-box' }, icon('check')),
-    h('div', { class: 'note-row-title' }, note.pinned ? icon('pin', 'pin-mark') : null, h('span', {}, store.noteTitle(note))),
+    h('div', { class: 'note-row-title' },
+      note.pinned ? icon('pin', 'pin-mark') : null,
+      h('span', {}, store.noteTitle(note)),
+      note.role === 'main' ? h('span', { class: 'tag' }, 'principale') : null,
+    ),
     h('div', { class: 'note-row-sub' },
       h('span', { class: 'date' }, shortDate(note.updatedAt)),
       h('span', { class: 'excerpt' }, excerpt || (s.images ? 'Photo' : s.files ? 'Fichier joint' : 'Pas de texte')),
     ),
-    (s.checks || s.images || s.files) ? h('div', { class: 'note-row-badges' },
-      s.checks ? h('span', { class: 'chip' }, icon('checklist'), `${s.checked}/${s.checks}`) : null,
-      s.images ? h('span', { class: 'chip' }, icon('photo'), String(s.images)) : null,
-      s.files ? h('span', { class: 'chip' }, icon('clip'), String(s.files)) : null,
-    ) : null,
+    badges.length ? h('div', { class: 'note-row-badges' }, ...badges) : null,
   );
 }
 
@@ -274,11 +345,12 @@ async function openNote(id) {
   await closeEditor();
   const pane = notesState.editorPane;
   notesState.view.classList.toggle('has-note', !!id);
+  document.body.classList.toggle('editing', !!id);
   if (!id) {
     pane.replaceChildren(h('div', { class: 'empty editor-empty' },
       icon('notes', 'empty-icon'),
       h('p', {}, 'Choisis une note ou crée-en une nouvelle.'),
-      h('button', { class: 'btn btn-primary', onclick: newNote }, icon('plus'), 'Nouvelle note'),
+      h('button', { class: 'btn btn-primary', onclick: () => newNote() }, icon('plus'), 'Nouvelle note'),
     ));
     markActive(null);
     return;
@@ -286,23 +358,71 @@ async function openNote(id) {
   const note = await store.getNote(id);
   if (!note) {
     toast('Cette note n’existe plus.');
-    location.replace('#/notes');
+    location.replace(notesState.projectId ? `#/projects/${notesState.projectId}` : '#/notes');
     return;
   }
+  markActive(id);
+  if (note.locked && !lock.isUnlocked()) {
+    pane.replaceChildren(lockedPane(note));
+    return;
+  }
+  try {
+    await store.openLocked(note);
+  } catch {
+    toast('Impossible d’ouvrir cette note verrouillée.');
+    return;
+  }
+  const back = notesState.projectId ? `#/projects/${notesState.projectId}` : '#/notes';
   editor = createEditor(note, {
-    onBack: () => { location.hash = '#/notes'; },
-    onDeleted: () => { editor = null; toast('Note supprimée'); location.hash = '#/notes'; },
+    onBack: () => { location.hash = back; },
+    onDeleted: () => { editor = null; toast('Note supprimée'); location.hash = back; },
+    onChangeProject: (n) => { location.hash = `#/notes/${n.id}`; },
+    onToProject: (n) => convertToProject(n),
+    onAttach: (n) => attachToProject(n),
   });
   pane.replaceChildren(editor.el);
-  markActive(id);
   editor.focusStart();
 }
+
+function lockedPane(note) {
+  const open = async () => {
+    const pw = await passwordSheet({ title: 'Mot de passe des notes', message: `Pour ouvrir « ${store.noteTitle(note)} ».`, check: (v) => lock.unlock(v), confirm: 'Ouvrir' });
+    if (pw) { editor = null; await openNote(note.id); }
+  };
+  return h('div', { class: 'editor locked-view' },
+    h('div', { class: 'editor-bar' },
+      h('button', { class: 'icon-btn back-btn', 'aria-label': 'Retour', onclick: () => { location.hash = notesState?.projectId ? `#/projects/${notesState.projectId}` : '#/notes'; } }, icon('back')),
+    ),
+    h('div', { class: 'empty editor-empty' },
+      icon('lock', 'empty-icon'),
+      h('h2', {}, store.noteTitle(note)),
+      h('p', { class: 'muted' }, 'Cette note est verrouillée.'),
+      h('button', { class: 'btn btn-primary', onclick: open }, icon('unlock'), 'Ouvrir la note'),
+    ),
+  );
+}
+
+// Le verrou se referme : on ferme la note verrouillée affichée.
+lock.lockBus.addEventListener('change', async () => {
+  if (!lock.isUnlocked() && editor?.note.locked) {
+    const id = editor.note.id;
+    await closeEditor();
+    if (notesState) await openNote(id);
+  }
+});
+
+function markActive(id) {
+  notesState?.list.querySelectorAll('.note-row').forEach((r) => r.classList.toggle('active', r.dataset.id === id));
+}
+
+/* ----- Sélection et export ----- */
 
 function setSelecting(on) {
   if (!notesState) return;
   notesState.selecting = on;
   notesState.selected.clear();
   notesState.view.classList.toggle('selecting', on);
+  document.body.classList.toggle('selecting', on);
   notesState.list.querySelectorAll('.note-row.selected').forEach((r) => r.classList.remove('selected'));
   updateSelectBar();
 }
@@ -317,15 +437,14 @@ function updateSelectBar() {
 
 function selectAllVisible() {
   const ids = notesState.visible.map((n) => n.id);
-  const all = ids.every((id) => notesState.selected.has(id));
-  ids.forEach((id) => (all ? notesState.selected.delete(id) : notesState.selected.add(id)));
+  const all = ids.every((nid) => notesState.selected.has(nid));
+  ids.forEach((nid) => (all ? notesState.selected.delete(nid) : notesState.selected.add(nid)));
   notesState.list.querySelectorAll('.note-row').forEach((r) => r.classList.toggle('selected', notesState.selected.has(r.dataset.id)));
   updateSelectBar();
 }
 
 async function exportSelected() {
-  const all = await store.listNotes();
-  const notes = all.filter((n) => notesState.selected.has(n.id));
+  const notes = notesState.visible.filter((n) => notesState.selected.has(n.id));
   if (!notes.length) return;
   const format = await choiceSheet({
     title: notes.length > 1 ? `Exporter ${notes.length} notes` : 'Exporter cette note',
@@ -337,8 +456,197 @@ async function exportSelected() {
   setSelecting(false);
 }
 
-function markActive(id) {
-  notesState?.list.querySelectorAll('.note-row').forEach((r) => r.classList.toggle('active', r.dataset.id === id));
+/* ---------- Projets ---------- */
+
+async function renderProjects() {
+  const projects = await store.listProjects();
+  const counts = new Map();
+  for (const n of await store.listNotes({ all: true })) if (n.projectId) counts.set(n.projectId, (counts.get(n.projectId) || 0) + 1);
+  main.replaceChildren(h('div', { class: 'page' },
+    pageHeader('Projets', `${projects.length} projet${projects.length > 1 ? 's' : ''}`, [
+      h('button', { class: 'btn btn-primary', onclick: createProjectFlow }, icon('plus'), h('span', { class: 'wide-inline' }, 'Nouveau projet')),
+    ]),
+    projects.length
+      ? h('div', { class: 'project-grid' }, ...projects.map((p) => h('a', { class: 'card project-card', href: `#/projects/${p.id}` },
+        projectTile(p, 'big'),
+        h('div', { class: 'project-card-text' },
+          h('h3', {}, p.name),
+          h('p', { class: 'muted small' }, `${counts.get(p.id) || 0} note${(counts.get(p.id) || 0) > 1 ? 's' : ''} · ${shortDate(p.updatedAt)}`),
+        ),
+      )))
+      : h('section', { class: 'panel empty' },
+        icon('projects', 'empty-icon'),
+        h('p', {}, 'Aucun projet pour l’instant.'),
+        h('p', { class: 'muted small' }, 'Crée-en un ici, ou transforme une note existante en projet depuis son menu ⋯.'),
+        h('button', { class: 'btn btn-primary', onclick: createProjectFlow }, icon('plus'), 'Nouveau projet'),
+      ),
+  ));
+}
+
+// Fenêtre de création / modification : nom, couleur, icône.
+function projectSheet(project = {}) {
+  return new Promise((resolve) => {
+    let color = project.color || 'ambre';
+    let iconKey = project.icon || 'sunrise';
+    const name = h('input', { class: 'field', placeholder: 'Nom du projet', value: project.name || '' });
+    const preview = h('span', { class: 'ptile big' });
+    const paint = () => {
+      preview.innerHTML = projectIconSVG(iconKey);
+      preview.style.setProperty('--pc', store.projectColor({ color }));
+      colorsEl.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.key === color));
+      iconsEl.querySelectorAll('button').forEach((b) => {
+        b.classList.toggle('active', b.dataset.key === iconKey);
+        b.style.setProperty('--pc', store.projectColor({ color }));
+      });
+    };
+    const colorsEl = h('div', { class: 'swatches' }, ...store.PROJECT_COLORS.map((c) => {
+      const b = h('button', { type: 'button', class: 'swatch', title: c.label, 'aria-label': c.label, dataset: { key: c.key }, onclick: () => { color = c.key; paint(); } });
+      b.style.background = c.value;
+      return b;
+    }));
+    const iconsEl = h('div', { class: 'icon-grid' }, ...PROJECT_ICONS.map((ic) => h('button', {
+      type: 'button', class: 'icon-choice', title: ic.label, 'aria-label': ic.label, dataset: { key: ic.key }, html: ic.svg,
+      onclick: () => { iconKey = ic.key; paint(); },
+    })));
+    const close = (v) => { overlay.remove(); resolve(v); };
+    const overlay = h('div', { class: 'overlay', onclick: (e) => { if (e.target === overlay) close(null); } },
+      h('form', {
+        class: 'sheet wide', role: 'dialog', 'aria-modal': 'true',
+        onsubmit: (e) => { e.preventDefault(); close({ name: name.value.trim() || 'Nouveau projet', color, icon: iconKey }); },
+      },
+      h('div', { class: 'sheet-title-row' }, preview, h('h2', {}, project.id ? 'Modifier le projet' : 'Nouveau projet')),
+      name,
+      h('div', { class: 'section-label' }, 'Couleur'), colorsEl,
+      h('div', { class: 'section-label' }, 'Icône'), iconsEl,
+      h('div', { class: 'sheet-actions' },
+        h('button', { class: 'btn', type: 'button', onclick: () => close(null) }, 'Annuler'),
+        h('button', { class: 'btn btn-primary', type: 'submit' }, project.id ? 'Enregistrer' : 'Créer'),
+      )),
+    );
+    document.body.append(overlay);
+    paint();
+    if (!project.id) name.focus();
+  });
+}
+
+async function createProjectFlow() {
+  const values = await projectSheet();
+  if (!values) return;
+  const project = await store.createProject(values);
+  const mainNote = await store.createNote({ projectId: project.id, role: 'main', title: values.name });
+  location.hash = `#/projects/${project.id}/${mainNote.id}`;
+}
+
+async function editProject(project) {
+  const values = await projectSheet(project);
+  if (!values) return;
+  Object.assign(project, values);
+  await store.saveProject(project);
+  view = null; // force le rafraîchissement de l'en-tête
+  route();
+}
+
+async function convertToProject(note) {
+  const values = await projectSheet({ name: store.noteTitle(note) });
+  if (!values) return;
+  const project = await store.createProject(values);
+  note.projectId = project.id;
+  note.role = 'main';
+  await store.saveNote(note);
+  toast(`« ${values.name} » est maintenant un projet`);
+  location.hash = `#/projects/${project.id}/${note.id}`;
+}
+
+async function attachToProject(note) {
+  const projects = await store.listProjects();
+  if (!projects.length) {
+    toast('Aucun projet pour l’instant : utilise « Transformer en projet ».');
+    return;
+  }
+  const pid = await choiceSheet({
+    title: 'Rattacher à quel projet ?',
+    message: 'La note quittera la liste Notes et n’apparaîtra plus que dans ce projet.',
+    options: projects.map((p) => ({ key: p.id, label: p.name, iconEl: projectTile(p) })),
+  });
+  if (!pid) return;
+  note.projectId = pid;
+  delete note.role;
+  await store.saveNote(note);
+  toast('Note rattachée au projet');
+  location.hash = `#/projects/${pid}/${note.id}`;
+}
+
+async function attachExisting(project) {
+  const loose = await store.listNotes();
+  if (!loose.length) { toast('Toutes tes notes sont déjà dans des projets.'); return; }
+  const picked = await pickNotesSheet(loose, `Rattacher des notes à « ${project.name} »`);
+  if (!picked?.length) return;
+  for (const nid of picked) await store.moveNote(nid, project.id);
+  toast(`${picked.length} note${picked.length > 1 ? 's rattachées' : ' rattachée'}`);
+  refreshList();
+}
+
+function pickNotesSheet(notes, title) {
+  return new Promise((resolve) => {
+    const chosen = new Set();
+    const close = (v) => { overlay.remove(); resolve(v); };
+    const list = h('div', { class: 'pick-list' }, ...notes.map((n) => {
+      const row = h('button', {
+        type: 'button', class: 'pick-row',
+        onclick: () => {
+          if (chosen.has(n.id)) chosen.delete(n.id); else chosen.add(n.id);
+          row.classList.toggle('selected', chosen.has(n.id));
+          ok.textContent = chosen.size ? `Rattacher (${chosen.size})` : 'Rattacher';
+        },
+      }, h('span', { class: 'sel-box' }, icon('check')), h('span', { class: 'pick-text' }, h('strong', {}, store.noteTitle(n)), h('span', { class: 'muted small' }, shortDate(n.updatedAt))));
+      return row;
+    }));
+    const ok = h('button', { class: 'btn btn-primary', onclick: () => close([...chosen]) }, 'Rattacher');
+    const overlay = h('div', { class: 'overlay', onclick: (e) => { if (e.target === overlay) close(null); } },
+      h('div', { class: 'sheet wide', role: 'dialog', 'aria-modal': 'true' },
+        h('h2', {}, title),
+        h('p', { class: 'muted' }, 'Elles quitteront la liste Notes et n’apparaîtront plus que dans ce projet.'),
+        list,
+        h('div', { class: 'sheet-actions' }, h('button', { class: 'btn', onclick: () => close(null) }, 'Annuler'), ok),
+      ),
+    );
+    document.body.append(overlay);
+  });
+}
+
+function projectMenu(anchor, project) {
+  openMenu(anchor, [
+    { label: 'Rattacher des notes existantes…', icon: 'attach', onClick: () => attachExisting(project) },
+    { label: 'Modifier nom, couleur et icône', icon: 'edit', onClick: () => editProject(project) },
+    { label: 'Exporter les notes du projet…', icon: 'export', onClick: async () => {
+      const notes = await store.listNotes({ projectId: project.id });
+      const format = await choiceSheet({ title: `Exporter « ${project.name} »`, options: FORMATS });
+      if (format) exportNotes(notes, format, { archiveName: `${project.name} - ${notes.length} notes.zip` });
+    } },
+    '-',
+    { label: 'Supprimer le projet', icon: 'trash', cls: 'danger', onClick: async () => {
+      const ok = await confirmSheet({
+        title: `Supprimer « ${project.name} » ?`,
+        message: 'Le projet disparaît, mais ses notes sont conservées : elles reviennent dans Notes.',
+        confirm: 'Supprimer le projet', danger: true,
+      });
+      if (!ok) return;
+      await closeEditor();
+      await store.deleteProject(project.id);
+      toast('Projet supprimé, ses notes sont dans Notes');
+      location.hash = '#/projects';
+    } },
+  ]);
+}
+
+async function renderSidebarProjects() {
+  const projects = await store.listProjects();
+  projectsCount.textContent = projects.length ? String(projects.length) : '';
+  const { projectId } = parseHash();
+  sidebarProjects.replaceChildren(...(projects.length
+    ? projects.slice(0, 12).map((p) => h('a', { class: `side-project ${p.id === projectId ? 'active' : ''}`, href: `#/projects/${p.id}`, dataset: { project: p.id } },
+      projectTile(p, 'small'), h('span', {}, p.name)))
+    : [h('p', { class: 'muted small' }, 'Transforme une note en projet depuis son menu ⋯, ou crée-en un dans Projets.')]));
 }
 
 /* ---------- Écrans à venir ---------- */
@@ -384,7 +692,9 @@ async function renderSettings() {
     estimate = await navigator.storage?.estimate?.();
   } catch { /* ignoré */ }
 
-  const notes = await store.listNotes();
+  const notes = await store.listNotes({ all: true });
+  const projects = await store.listProjects();
+  const lockSet = await lock.isSetUp();
 
   let installBlock;
   if (isStandalone()) {
@@ -404,15 +714,26 @@ async function renderSettings() {
     installBlock = h('p', {}, 'Dans Chrome ou Edge, utilise l’icône d’installation à droite de la barre d’adresse, ou le menu « Installer Crescent ».');
   }
 
+  const syncSection = h('section', { class: 'panel settings' });
   main.replaceChildren(h('div', { class: 'page narrow' },
     pageHeader('Réglages', `Version ${APP_VERSION}`),
+    syncSection,
     h('section', { class: 'panel settings' },
       h('h2', {}, 'Installer sur cet appareil'),
       installBlock,
     ),
     h('section', { class: 'panel settings' },
+      h('h2', {}, 'Notes verrouillées'),
+      lockSet
+        ? h('p', { class: 'muted' }, lock.isUnlocked()
+          ? 'Le verrou est ouvert pour le moment. Il se referme tout seul quand tu quittes l’appli plus de 2 minutes.'
+          : 'Le verrou est fermé. Ouvre une note verrouillée pour saisir ton mot de passe.')
+        : h('p', { class: 'muted' }, 'Pour verrouiller une note, ouvre-la et choisis « Verrouiller la note » dans son menu ⋯. Tu choisiras alors ton mot de passe.'),
+      lockSet && lock.isUnlocked() ? h('button', { class: 'btn', onclick: async () => { await closeEditor(); lock.lockNow(); renderSettings(); } }, icon('lock'), 'Verrouiller maintenant') : null,
+    ),
+    h('section', { class: 'panel settings' },
       h('h2', {}, 'Stockage sur cet appareil'),
-      h('p', {}, `${notes.length} note${notes.length > 1 ? 's' : ''}`,
+      h('p', {}, `${notes.length} note${notes.length > 1 ? 's' : ''} · ${projects.length} projet${projects.length > 1 ? 's' : ''}`,
         estimate?.usage != null ? ` · ${formatSize(estimate.usage)} utilisés` : ''),
       persisted
         ? h('p', { class: 'ok' }, icon('check'), 'Données protégées : le navigateur ne les effacera pas pour faire de la place.')
@@ -425,13 +746,10 @@ async function renderSettings() {
       h('h2', {}, 'Exporter mes notes'),
       h('p', { class: 'muted' }, 'Une archive .zip avec toutes tes notes en Markdown, leurs photos et fichiers, et une copie brute des données.'),
       h('button', { class: 'btn', onclick: exportEverything }, icon('export'), 'Tout exporter'),
-      h('p', { class: 'muted small' }, 'Pour exporter seulement certaines notes, utilise le bouton de sélection dans la liste des notes, ou le menu ⋯ d’une note.'),
-    ),
-    h('section', { class: 'panel settings' },
-      h('h2', {}, 'Synchronisation'),
-      h('p', { class: 'muted' }, 'Arrive à l’étape 2. Pour l’instant, tes notes restent uniquement sur cet appareil.'),
+      h('p', { class: 'muted small' }, 'Pour exporter seulement certaines notes, utilise le bouton de sélection dans la liste des notes, le menu ⋯ d’une note ou celui d’un projet.'),
     ),
   ));
+  sync.renderSettingsSection(syncSection, () => { if (view === 'settings') renderSettings(); });
 }
 
 /* ---------- Mises à jour en direct ---------- */
@@ -439,15 +757,37 @@ async function renderSettings() {
 const onDataChange = debounce(async () => {
   const notes = await store.listNotes();
   notesCount.textContent = notes.length ? String(notes.length) : '';
-  if (view === 'notes') refreshList();
+  renderSidebarProjects();
+  if (notesState) refreshList();
   else if (view === 'today') renderToday();
+  else if (view === 'projects') renderProjects();
 }, 250);
 store.bus.addEventListener('change', onDataChange);
+
+// Ligne d'état de la synchronisation (barre latérale).
+function paintSync() {
+  const s = sync.status();
+  syncLine.replaceChildren(...(s.text ? [icon('sync', s.busy ? 'spin' : ''), h('span', {}, s.text)] : []));
+  syncLine.className = `sync-line ${s.level || ''}`;
+}
+sync.syncBus.addEventListener('status', paintSync);
+sync.syncBus.addEventListener('pulled', async () => {
+  onDataChange();
+  // Une note ouverte modifiée sur un autre appareil : on la recharge si on n'est pas en train d'écrire.
+  if (editor && !editor.isDirty()) {
+    const fresh = await store.getNote(editor.note.id);
+    if (fresh && fresh.updatedAt > editor.note.updatedAt) {
+      const id = editor.note.id;
+      await closeEditor();
+      await openNote(id);
+    }
+  }
+});
 
 document.addEventListener('keydown', (e) => {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
     e.preventDefault();
-    if (view === 'notes') document.querySelector('.search-input')?.focus();
+    if (notesState) document.querySelector('.search-input')?.focus();
     else { pendingSearch = ''; location.hash = '#/notes'; }
   }
 });
@@ -483,4 +823,6 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
 }
 
 onDataChange();
+paintSync();
 route();
+sync.start();

@@ -1,7 +1,8 @@
 // Éditeur de note : titre, paragraphes, cases à cocher, photos et fichiers.
-import { h, icon, debounce, formatSize, fullDate, compressImage, toast, confirmSheet, openViewer, openMenu, choiceSheet } from './util.js';
+import { h, icon, debounce, formatSize, fullDate, compressImage, toast, confirmSheet, openViewer, openMenu, choiceSheet, passwordSheet } from './util.js';
 import * as store from './store.js';
-import { copyNote, exportNotes, FORMATS, hasStructure, textToBlocks } from './export.js';
+import * as lock from './lock.js';
+import { copyNote, exportNotes, FORMATS, hasStructure, textToBlocks, numbering } from './export.js';
 
 const MAX_SYNC_SIZE = 50 * 1024 * 1024; // limite par fichier de l'offre gratuite de synchro
 
@@ -9,20 +10,28 @@ const HEADINGS = ['h1', 'h2', 'h3'];
 const isHeading = (b) => HEADINGS.includes(b.type);
 const isTextual = (b) => b.type === 'text' || b.type === 'check' || isHeading(b);
 const PLACEHOLDER = { h1: 'Titre', h2: 'Sous-titre', h3: 'Intertitre', check: 'Élément' };
+// Du moins important au plus important : texte, 1.1.A, 1.1, 1.
+const LEVELS = ['text', 'h3', 'h2', 'h1'];
 
 function autosize(ta) {
   ta.style.height = 'auto';
   ta.style.height = `${ta.scrollHeight}px`;
 }
 
-export function createEditor(note, { onBack, onDeleted } = {}) {
+export function createEditor(note, { onBack, onDeleted, onChangeProject, onToProject, onAttach } = {}) {
   let dirty = false;
   let lastFocus = null; // { id, start, end }
 
   const save = debounce(async () => {
     if (!dirty) return;
     dirty = false;
-    await store.saveNote(note);
+    try {
+      await store.saveNote(note);
+    } catch (err) {
+      console.error(err);
+      dirty = true;
+      return;
+    }
     meta.textContent = `Modifiée le ${fullDate(note.updatedAt)}`;
   }, 400);
 
@@ -47,20 +56,56 @@ export function createEditor(note, { onBack, onDeleted } = {}) {
   const photoInput = h('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true, onchange: (e) => addFiles(e.target, true) });
   const fileInput = h('input', { type: 'file', multiple: true, hidden: true, onchange: (e) => addFiles(e.target, false) });
 
+  // Bouton d'outil qui garde le clavier ouvert (souris et doigt).
+  function tool(iconName, label, title, action, cls = 'tool') {
+    const btn = h('button', { class: cls, title, 'aria-label': title, type: 'button' }, icon(iconName), h('span', {}, label));
+    let touched = false;
+    btn.addEventListener('mousedown', keepFocus);
+    btn.addEventListener('touchstart', (e) => { e.preventDefault(); touched = true; btn.classList.add('pressed'); }, { passive: false });
+    btn.addEventListener('touchend', (e) => {
+      btn.classList.remove('pressed');
+      if (!touched) return;
+      touched = false;
+      e.preventDefault();
+      const t = e.changedTouches[0];
+      const r = btn.getBoundingClientRect();
+      if (t.clientX >= r.left && t.clientX <= r.right && t.clientY >= r.top - 10 && t.clientY <= r.bottom + 10) action(btn);
+    });
+    btn.addEventListener('click', () => action(btn));
+    return btn;
+  }
+
+  const toolset = (withExport) => [
+    tool('up', 'Monter', 'Monter d’un niveau (titre plus important)', () => shiftLevel(1)),
+    tool('down', 'Descendre', 'Descendre d’un niveau', () => shiftLevel(-1)),
+    tool('italic', 'Italique', 'Italique (Ctrl+I)', toggleItalic),
+    h('span', { class: 'tool-sep' }),
+    tool('checklist', 'Liste', 'Liste à cocher', toggleChecklist),
+    tool('photo', 'Photo', 'Ajouter une photo', () => photoInput.click()),
+    tool('clip', 'Fichier', 'Joindre un fichier', () => fileInput.click()),
+    withExport ? tool('export', 'Exporter', 'Exporter la note', exportThis) : null,
+  ];
+
   const header = h('div', { class: 'editor-bar' },
-    h('button', { class: 'icon-btn back-btn', 'aria-label': 'Retour aux notes', onclick: () => onBack?.() }, icon('back')),
-    h('div', { class: 'tools' },
-      h('button', { class: 'tool', onmousedown: keepFocus, onclick: (e) => styleMenu(e.currentTarget), title: 'Titres et style du texte' }, icon('heading'), h('span', {}, 'Style')),
-      h('button', { class: 'tool', onmousedown: keepFocus, onclick: toggleChecklist, title: 'Liste à cocher' }, icon('checklist'), h('span', {}, 'Liste')),
-      h('button', { class: 'tool', onmousedown: keepFocus, onclick: () => photoInput.click(), title: 'Ajouter une photo' }, icon('photo'), h('span', {}, 'Photo')),
-      h('button', { class: 'tool', onmousedown: keepFocus, onclick: () => fileInput.click(), title: 'Joindre un fichier' }, icon('clip'), h('span', {}, 'Fichier')),
-    ),
+    h('button', { class: 'icon-btn back-btn', 'aria-label': 'Retour', onclick: () => onBack?.() }, icon('back')),
+    h('div', { class: 'tools' }, ...toolset(false)),
     h('div', { class: 'spacer' }),
     pinBtn,
-    h('button', { class: 'icon-btn', title: 'Copier ou exporter', 'aria-label': 'Copier ou exporter la note', onclick: (e) => moreMenu(e.currentTarget) }, icon('more')),
+    h('button', { class: 'icon-btn', title: 'Plus d’actions', 'aria-label': 'Plus d’actions', onclick: (e) => moreMenu(e.currentTarget) }, icon('more')),
     h('button', { class: 'icon-btn', title: 'Supprimer', 'aria-label': 'Supprimer la note', onclick: removeNote }, icon('trash')),
     photoInput, fileInput,
   );
+
+  // Sur téléphone, les outils sont dans une barre collée au-dessus du clavier.
+  const kbBar = h('div', { class: 'kb-bar' }, ...toolset(true));
+  const vv = window.visualViewport;
+  function placeBar() {
+    if (!vv) return;
+    const offset = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
+    kbBar.style.transform = offset ? `translateY(${-offset}px)` : '';
+  }
+  vv?.addEventListener('resize', placeBar);
+  vv?.addEventListener('scroll', placeBar);
 
   /* ----- Corps ----- */
   const meta = h('div', { class: 'editor-meta' }, `Modifiée le ${fullDate(note.updatedAt)}`);
@@ -85,7 +130,15 @@ export function createEditor(note, { onBack, onDeleted } = {}) {
     }
   });
 
-  const root = h('div', { class: 'editor' }, header, h('div', { class: 'editor-scroll' }, h('div', { class: 'editor-page' }, meta, title, blocksEl)));
+  const badges = h('div', { class: 'editor-badges' });
+  const root = h('div', { class: 'editor' }, header, h('div', { class: 'editor-scroll' }, h('div', { class: 'editor-page' }, meta, badges, title, blocksEl)), kbBar);
+
+  function renderBadges() {
+    badges.replaceChildren(...[
+      note.locked ? h('span', { class: 'chip' }, icon('lock'), 'Note verrouillée') : null,
+      note.role === 'main' ? h('span', { class: 'chip' }, 'Note principale du projet') : null,
+    ].filter(Boolean));
+  }
 
   /* ----- Blocs ----- */
   function normalize() {
@@ -94,10 +147,17 @@ export function createEditor(note, { onBack, onDeleted } = {}) {
   }
 
   const index = (id) => note.blocks.findIndex((b) => b.id === id);
+  let nums = new Map();
 
   function render() {
     normalize();
-    blocksEl.replaceChildren(...note.blocks.map(renderBlock));
+    nums = numbering(note.blocks);
+    blocksEl.replaceChildren(...note.blocks.map((b, i) => {
+      const el = renderBlock(b, i);
+      if (b.italic) el.classList.add('italic');
+      return el;
+    }));
+    renderBadges();
     requestAnimationFrame(() => blocksEl.querySelectorAll('textarea').forEach(autosize));
   }
 
@@ -134,7 +194,9 @@ export function createEditor(note, { onBack, onDeleted } = {}) {
       return h('div', { class: 'block block-text' }, textArea(b, onlyBlock ? 'Écris ta note…' : ''));
     }
     if (isHeading(b)) {
-      return h('div', { class: `block block-heading block-${b.type}` }, textArea(b, PLACEHOLDER[b.type]));
+      return h('div', { class: `block block-heading block-${b.type}` },
+        h('span', { class: 'num', 'aria-hidden': 'true' }, nums.get(b.id) || ''),
+        textArea(b, PLACEHOLDER[b.type]));
     }
     if (b.type === 'check') {
       const box = h('button', {
@@ -214,6 +276,13 @@ export function createEditor(note, { onBack, onDeleted } = {}) {
     const start = ta.selectionStart;
     const end = ta.selectionEnd;
 
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'i') {
+      e.preventDefault();
+      lastFocus = { id: b.id, start, end };
+      toggleItalic();
+      return;
+    }
+
     if (e.key === 'Enter' && !e.shiftKey && b.type === 'check' && !e.isComposing) {
       e.preventDefault();
       if (!b.text.trim()) {
@@ -283,7 +352,7 @@ export function createEditor(note, { onBack, onDeleted } = {}) {
   }
 
   // Change le style du bloc où se trouve le curseur (ou de sa ligne, dans un paragraphe).
-  function setType(type) {
+  function setType(type, force = false) {
     const target = lastFocus && note.blocks.find((x) => x.id === lastFocus.id);
     const fresh = () => store.newBlock(type, type === 'check' ? { checked: false } : {});
     if (!target || !isTextual(target)) {
@@ -305,7 +374,7 @@ export function createEditor(note, { onBack, onDeleted } = {}) {
     if (target.type !== 'text' || !target.text.includes('\n')) {
       // Bloc d'une seule ligne : on change juste son style.
       const pos = lastFocus.start;
-      target.type = target.type === type ? 'text' : type;
+      target.type = !force && target.type === type ? 'text' : type;
       if (target.type === 'check') target.checked = !!target.checked;
       else delete target.checked;
       render();
@@ -335,24 +404,89 @@ export function createEditor(note, { onBack, onDeleted } = {}) {
     setType('check');
   }
 
-  function styleMenu(anchor) {
-    const current = lastFocus && note.blocks.find((x) => x.id === lastFocus.id);
-    const mark = (t) => (current && current.type === t ? 'active' : '');
-    openMenu(anchor, [
-      { label: 'Titre', cls: `menu-h1 ${mark('h1')}`, hint: '#', onClick: () => setType('h1') },
-      { label: 'Sous-titre', cls: `menu-h2 ${mark('h2')}`, hint: '##', onClick: () => setType('h2') },
-      { label: 'Intertitre', cls: `menu-h3 ${mark('h3')}`, hint: '###', onClick: () => setType('h3') },
-      { label: 'Texte', cls: `menu-body ${mark('text')}`, onClick: () => setType('text') },
-      '-',
-      { label: 'Liste à cocher', icon: 'checklist', cls: mark('check'), hint: '[ ]', onClick: () => setType('check') },
-    ]);
+  // ▲ / ▼ : texte → 1.1.A → 1.1 → 1 (et inversement).
+  function shiftLevel(dir) {
+    const target = lastFocus && note.blocks.find((x) => x.id === lastFocus.id);
+    const current = target && isTextual(target) ? (target.type === 'check' ? 'text' : target.type) : 'text';
+    const i = LEVELS.indexOf(current);
+    const next = LEVELS[Math.min(LEVELS.length - 1, Math.max(0, i + dir))];
+    if (target && next === target.type) {
+      toast(dir > 0 ? 'Déjà au niveau le plus haut (1)' : 'Déjà en texte normal');
+      if (target) focusBlock(target.id, lastFocus.start);
+      return;
+    }
+    if (target && target.type === 'check' && dir < 0) return;
+    if (target && target.type === 'check') delete target.checked;
+    if (target && target.type === 'check') target.type = 'text';
+    setType(next, true);
+  }
+
+  function toggleItalic() {
+    const target = lastFocus && note.blocks.find((x) => x.id === lastFocus.id);
+    if (!target || !isTextual(target)) { toast('Place d’abord le curseur dans un paragraphe'); return; }
+    target.italic = !target.italic;
+    if (!target.italic) delete target.italic;
+    render();
+    focusBlock(target.id, lastFocus.start);
+    touch();
   }
 
   async function moreMenu(anchor) {
-    openMenu(anchor, [
+    const items = [
       { label: 'Copier toute la note', icon: 'copy', onClick: () => copyNote(note) },
       { label: 'Exporter…', icon: 'export', onClick: exportThis },
-    ]);
+      '-',
+    ];
+    if (!note.projectId) {
+      items.push({ label: 'Transformer en projet', icon: 'projects', onClick: async () => { await save.flush(); onToProject?.(note); } });
+      items.push({ label: 'Rattacher à un projet…', icon: 'attach', onClick: async () => { await save.flush(); onAttach?.(note); } });
+    } else if (note.role !== 'main') {
+      items.push({ label: 'Retirer du projet', icon: 'detach', onClick: detachFromProject });
+    }
+    items.push(note.locked
+      ? { label: 'Retirer le verrou', icon: 'unlock', onClick: () => setLocked(false) }
+      : { label: 'Verrouiller la note', icon: 'lock', onClick: () => setLocked(true) });
+    if (note.locked) items.push({ label: 'Verrouiller maintenant', icon: 'lock', onClick: async () => { await save.flush(); lock.lockNow(); } });
+    openMenu(anchor, items);
+  }
+
+  async function detachFromProject() {
+    note.projectId = null;
+    delete note.role;
+    dirty = true;
+    await save.flush();
+    toast('Note remise dans Notes');
+    onChangeProject?.(note);
+  }
+
+  async function setLocked(on) {
+    if (on) {
+      if (!(await lock.isSetUp())) {
+        const pw = await passwordSheet({
+          title: 'Choisis le mot de passe des notes',
+          message: 'Il servira pour toutes tes notes verrouillées. Note-le bien : s’il est oublié, personne ne pourra ouvrir ces notes, moi compris.',
+          create: true,
+          confirm: 'Verrouiller',
+        });
+        if (!pw) return;
+        await lock.setUp(pw);
+      } else if (!lock.isUnlocked()) {
+        const pw = await passwordSheet({ title: 'Mot de passe des notes', check: (v) => lock.unlock(v) });
+        if (!pw) return;
+      }
+      note.locked = true;
+      dirty = true;
+      await save.flush();
+      renderBadges();
+      toast('Note verrouillée. Elle se refermera quand tu quitteras l’appli.');
+    } else {
+      note.locked = false;
+      delete note.locked;
+      dirty = true;
+      await save.flush();
+      renderBadges();
+      toast('Verrou retiré');
+    }
   }
 
   async function exportThis() {
@@ -499,11 +633,14 @@ export function createEditor(note, { onBack, onDeleted } = {}) {
   return {
     el: root,
     note,
+    isDirty: () => dirty || document.activeElement?.closest?.('.editor') === root,
     focusStart() {
       if (!note.title && store.isEmptyNote(note)) title.focus();
     },
     async destroy() {
       document.removeEventListener('visibilitychange', onHide);
+      vv?.removeEventListener('resize', placeBar);
+      vv?.removeEventListener('scroll', placeBar);
       if (deleted) return;
       const hasFiles = note.blocks.some((b) => !isTextual(b));
       if (store.isEmptyNote(note) && !hasFiles) {

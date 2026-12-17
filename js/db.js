@@ -1,6 +1,6 @@
 // Stockage local (IndexedDB) : tout reste sur l'appareil, même sans réseau.
 const DB_NAME = 'crescent';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 let dbPromise = null;
 
@@ -15,6 +15,9 @@ export function openDB() {
         }
         if (!db.objectStoreNames.contains('files')) {
           db.createObjectStore('files', { keyPath: 'id' });
+        }
+        if (!db.objectStoreNames.contains('projects')) {
+          db.createObjectStore('projects', { keyPath: 'id' });
         }
         if (!db.objectStoreNames.contains('meta')) {
           db.createObjectStore('meta', { keyPath: 'key' });

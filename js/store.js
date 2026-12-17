@@ -1,8 +1,9 @@
-// Données de l'application : notes et fichiers joints.
+// Données de l'application : notes, projets et fichiers joints.
 // Chaque objet porte un identifiant unique, une date de modification et un
-// indicateur de suppression : c'est ce qui permettra la synchronisation sans
-// perte entre appareils (étape 2).
+// indicateur de suppression : c'est ce qui permet la synchronisation sans
+// perte entre appareils.
 import * as db from './db.js';
+import * as lock from './lock.js';
 
 export const bus = new EventTarget();
 
@@ -24,7 +25,7 @@ export async function deviceId() {
   return row.value;
 }
 
-function changed(type, id) {
+export function changed(type, id) {
   bus.dispatchEvent(new CustomEvent('change', { detail: { type, id } }));
 }
 
@@ -56,22 +57,50 @@ export async function createNote(fields = {}) {
   return note;
 }
 
+// Note brute (contenu chiffré si elle est verrouillée).
 export async function getNote(id) {
   const n = await db.get('notes', id);
   return n && !n.deleted ? n : null;
 }
 
-export async function listNotes() {
-  const all = await db.getAll('notes');
-  return all
-    .filter((n) => !n.deleted)
-    .sort((a, b) => (b.pinned - a.pinned) || (b.updatedAt - a.updatedAt));
+// Ouvre le contenu d'une note verrouillée (le verrou doit être ouvert).
+export async function openLocked(note) {
+  if (!note.locked) return note;
+  note.blocks = note.sealed ? await lock.open(note.sealed) : [newBlock('text')];
+  return note;
+}
+
+async function liveProjectIds() {
+  const projects = await db.getAll('projects');
+  return new Set(projects.filter((p) => !p.deleted).map((p) => p.id));
+}
+
+const sortNotes = (a, b) => (b.pinned - a.pinned) || (b.updatedAt - a.updatedAt);
+
+// Sans projet : les notes libres. Avec un projet : ses notes, la note principale d'abord.
+export async function listNotes({ projectId, all = false } = {}) {
+  const notes = (await db.getAll('notes')).filter((n) => !n.deleted);
+  if (all) return notes.sort(sortNotes);
+  const live = await liveProjectIds();
+  if (projectId) {
+    return notes
+      .filter((n) => n.projectId === projectId)
+      .sort((a, b) => ((b.role === 'main') - (a.role === 'main')) || sortNotes(a, b));
+  }
+  return notes.filter((n) => !n.projectId || !live.has(n.projectId)).sort(sortNotes);
 }
 
 export async function saveNote(note) {
   note.updatedAt = Date.now();
   note.device = await deviceId();
-  await db.put('notes', note);
+  const rec = { ...note };
+  if (note.locked) {
+    rec.sealed = await lock.seal(note.blocks);
+    rec.blocks = [];
+  } else {
+    delete rec.sealed;
+  }
+  await db.put('notes', rec);
   changed('note', note.id);
   return note;
 }
@@ -82,12 +111,13 @@ export async function deleteNote(id) {
   note.deleted = true;
   note.updatedAt = Date.now();
   note.blocks = [];
+  delete note.sealed;
   await db.put('notes', note);
   changed('note', id);
 }
 
 export function isEmptyNote(note) {
-  if (note.title.trim()) return false;
+  if (note.title.trim() || note.locked) return false;
   return note.blocks.every((b) => TEXTUAL.includes(b.type) && !b.text.trim());
 }
 
@@ -100,11 +130,13 @@ export function noteText(note) {
 
 export function noteTitle(note) {
   if (note.title.trim()) return note.title.trim();
+  if (note.locked) return 'Note verrouillée';
   const first = noteText(note).split('\n').find((l) => l.trim());
   return first ? first.trim() : 'Nouvelle note';
 }
 
 export function noteExcerpt(note) {
+  if (note.locked) return 'Contenu verrouillé';
   const lines = noteText(note).split('\n').map((l) => l.trim()).filter(Boolean);
   if (!note.title.trim()) lines.shift();
   return lines.join(' ').slice(0, 220);
@@ -120,23 +152,122 @@ export function noteStats(note) {
   };
 }
 
+/* ---------- Projets ---------- */
+
+export const PROJECT_COLORS = [
+  { key: 'ivoire', label: 'Ivoire', value: '#EDE8DA' },
+  { key: 'rouge', label: 'Rouge', value: '#F0645A' },
+  { key: 'orange', label: 'Orange', value: '#F59E4B' },
+  { key: 'ambre', label: 'Ambre', value: '#E5B84B' },
+  { key: 'vert', label: 'Vert', value: '#6CC58E' },
+  { key: 'menthe', label: 'Menthe', value: '#4FC7B5' },
+  { key: 'bleu', label: 'Bleu', value: '#5AA2F0' },
+  { key: 'indigo', label: 'Indigo', value: '#8A8CF0' },
+  { key: 'violet', label: 'Violet', value: '#B98AF0' },
+  { key: 'rose', label: 'Rose', value: '#F07AA8' },
+  { key: 'gris', label: 'Gris', value: '#A6A6AE' },
+];
+
+export function projectColor(project) {
+  return (PROJECT_COLORS.find((c) => c.key === project?.color) || PROJECT_COLORS[0]).value;
+}
+
+export async function createProject(fields = {}) {
+  const now = Date.now();
+  const project = {
+    id: uid(),
+    name: 'Nouveau projet',
+    color: 'ambre',
+    icon: 'sunrise',
+    createdAt: now,
+    updatedAt: now,
+    deleted: false,
+    device: await deviceId(),
+    ...fields,
+  };
+  await db.put('projects', project);
+  changed('project', project.id);
+  return project;
+}
+
+export async function getProject(id) {
+  const p = await db.get('projects', id);
+  return p && !p.deleted ? p : null;
+}
+
+export async function listProjects() {
+  const projects = (await db.getAll('projects')).filter((p) => !p.deleted);
+  return projects.sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+export async function saveProject(project) {
+  project.updatedAt = Date.now();
+  project.device = await deviceId();
+  await db.put('projects', project);
+  changed('project', project.id);
+  return project;
+}
+
+// Supprime le projet ; ses notes reviennent dans Notes, rien n'est perdu.
+export async function deleteProject(id) {
+  const project = await db.get('projects', id);
+  if (!project) return;
+  for (const n of await listNotes({ projectId: id })) {
+    const raw = await db.get('notes', n.id);
+    raw.projectId = null;
+    delete raw.role;
+    raw.updatedAt = Date.now();
+    await db.put('notes', raw);
+  }
+  project.deleted = true;
+  project.updatedAt = Date.now();
+  await db.put('projects', project);
+  changed('project', id);
+}
+
+// Rattache une note à un projet (ou la détache avec null), sans toucher à son contenu.
+export async function moveNote(noteId, projectId, role = null) {
+  const raw = await db.get('notes', noteId);
+  if (!raw) return;
+  raw.projectId = projectId;
+  if (role) raw.role = role;
+  else delete raw.role;
+  raw.updatedAt = Date.now();
+  raw.device = await deviceId();
+  await db.put('notes', raw);
+  changed('note', noteId);
+}
+
+export async function noteToProject(note) {
+  const project = await createProject({ name: noteTitle(note) });
+  await moveNote(note.id, project.id, 'main');
+  note.projectId = project.id;
+  note.role = 'main';
+  return project;
+}
+
 /* ---------- Fichiers ---------- */
 
 export async function saveFile(blob, name, mime) {
+  const now = Date.now();
   const file = {
     id: uid(),
     blob,
     name: name || 'fichier',
     mime: mime || blob.type || 'application/octet-stream',
     size: blob.size,
-    createdAt: Date.now(),
+    createdAt: now,
+    updatedAt: now,
+    deleted: false,
   };
   await db.put('files', file);
+  changed('file', file.id);
   return file;
 }
 
 export async function getFile(id) {
-  return db.get('files', id);
+  const f = await db.get('files', id);
+  return f && f.blob ? f : null;
 }
 
 const urlCache = new Map();
