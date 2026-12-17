@@ -6,8 +6,9 @@ import * as lock from './lock.js';
 import { createEditor } from './editor.js';
 import { PROJECT_ICONS, projectIconSVG } from './projicons.js';
 import * as sync from './sync.js';
+import { renderBoard, todayPanel, taskSheet, progressBar } from './tasks.js';
 
-export const APP_VERSION = '0.3.5';
+export const APP_VERSION = '0.4.0';
 
 const NAV = [
   { name: 'notes', label: 'Notes', icon: 'notes' },
@@ -37,7 +38,7 @@ const sidebar = h('aside', { class: 'sidebar' },
     ...NAV.map((item) => navLink(item,
       item.name === 'notes' ? notesCount
         : item.name === 'projects' ? projectsCount
-          : item.name === 'today' ? null : h('span', { class: 'soon' }, 'bientôt'))),
+          : item.name === 'gantt' ? h('span', { class: 'soon' }, 'bientôt') : null)),
   ),
   h('div', { class: 'sidebar-section' },
     h('div', { class: 'section-label' }, 'Projets'),
@@ -54,7 +55,13 @@ const tabbar = h('nav', { class: 'tabbar' },
     icon(item.icon), h('span', {}, item.label))),
 );
 
-const fab = h('button', { class: 'fab', 'aria-label': 'Nouvelle note', onclick: () => newNote() }, icon('plus'));
+const fab = h('button', { class: 'fab', 'aria-label': 'Nouveau', onclick: () => (view?.startsWith('tasks') ? newTaskFromFab() : newNote()) }, icon('plus'));
+
+async function newTaskFromFab() {
+  const { id } = parseHash();
+  const defaults = id && id !== 'none' ? { projectId: id } : {};
+  if (await taskSheet(null, defaults)) route();
+}
 
 document.body.append(h('div', { class: 'app' }, sidebar, main, tabbar, fab), offlinePill);
 
@@ -89,7 +96,7 @@ async function route() {
   document.body.dataset.view = name;
   document.body.classList.toggle('editing', !!id);
 
-  const key = name === 'projects' && projectId ? `project:${projectId}` : name;
+  const key = name === 'projects' && projectId ? `project:${projectId}` : name === 'tasks' ? `tasks:${id || ''}` : name;
   if ((name === 'notes' || projectId) && view === key && notesState) {
     await openNote(id);
     return;
@@ -103,7 +110,7 @@ async function route() {
   if (name === 'today') return renderToday();
   if (name === 'projects') return renderProjects();
   if (name === 'settings') return renderSettings();
-  if (name === 'tasks') return renderSoon('Tâches', 'tasks', 'Les tâches, avec leurs dates et leurs colonnes « à faire, en cours, terminé », arrivent à l’étape 3.');
+  if (name === 'tasks') return renderTasks(id);
   if (name === 'gantt') return renderSoon('Gantt', 'gantt', 'Le diagramme de Gantt arrive à l’étape 4. Il sera calculé à partir des dates et de l’avancement de tes tâches.');
   location.hash = '#/notes';
 }
@@ -181,17 +188,10 @@ async function renderToday() {
   ]);
 
   const recent = notes.slice(0, 4);
-  main.replaceChildren(h('div', { class: 'page' },
+  const page = h('div', { class: 'page' },
     header,
     h('div', { class: 'today-grid' },
-      h('section', { class: 'panel' },
-        h('div', { class: 'panel-head' }, h('h2', {}, 'Tâches')),
-        h('div', { class: 'empty' },
-          icon('tasks', 'empty-icon'),
-          h('p', {}, 'Les tâches arrivent à l’étape 3.'),
-          h('p', { class: 'muted small' }, 'Pour l’instant, tu peux faire tes listes dans une note avec des cases à cocher.'),
-        ),
-      ),
+      await todayPanel(() => { if (view === 'today') renderToday(); }),
       h('section', { class: 'recent' },
         h('div', { class: 'panel-head plain' }, h('h2', {}, 'Notes récentes'), h('a', { href: '#/notes', class: 'link' }, 'Tout voir')),
         recent.length
@@ -202,7 +202,8 @@ async function renderToday() {
           ),
       ),
     ),
-  ));
+  );
+  main.replaceChildren(page);
 }
 
 /* ---------- Liste de notes + éditeur (Notes et page d’un projet) ---------- */
@@ -248,6 +249,7 @@ async function renderNoteSpace({ id, project = null }) {
       projectTile(project, 'big'),
       h('div', { class: 'project-title' }, h('h1', {}, project.name), h('div', { class: 'sub' }, countEl)),
       h('div', { class: 'list-actions' },
+        h('a', { class: 'icon-btn', href: `#/tasks/${project.id}`, 'aria-label': 'Tâches du projet', title: 'Tâches du projet' }, icon('tasks')),
         h('button', { class: 'icon-btn', 'aria-label': 'Modifier le projet', title: 'Nom, couleur et icône', onclick: () => editProject(project) }, icon('edit')),
         h('button', { class: 'icon-btn', 'aria-label': 'Plus d’actions sur le projet', title: 'Plus d’actions', onclick: (e) => projectMenu(e.currentTarget, project) }, icon('more')),
         h('button', { class: 'icon-btn', 'aria-label': 'Sélectionner des notes', title: 'Sélectionner (exporter ou supprimer)', onclick: () => setSelecting(true) }, icon('select')),
@@ -484,6 +486,7 @@ async function renderProjects() {
   const projects = await store.listProjects();
   const counts = new Map();
   for (const n of await store.listNotes({ all: true })) if (n.projectId) counts.set(n.projectId, (counts.get(n.projectId) || 0) + 1);
+  const allTasks = await store.listTasks();
   main.replaceChildren(h('div', { class: 'page' },
     pageHeader('Projets', `${projects.length} projet${projects.length > 1 ? 's' : ''}`, [
       h('button', { class: 'btn btn-primary', onclick: createProjectFlow }, icon('plus'), h('span', { class: 'wide-inline' }, 'Nouveau projet')),
@@ -494,6 +497,7 @@ async function renderProjects() {
         h('div', { class: 'project-card-text' },
           h('h3', {}, p.name),
           h('p', { class: 'muted small' }, `${counts.get(p.id) || 0} note${(counts.get(p.id) || 0) > 1 ? 's' : ''} · ${shortDate(p.updatedAt)}`),
+          projectProgress(p, allTasks.filter((t) => t.projectId === p.id)),
         ),
       )))
       : h('section', { class: 'panel empty' },
@@ -671,6 +675,27 @@ async function renderSidebarProjects() {
     : [h('p', { class: 'muted small' }, 'Transforme une note en projet depuis son menu ⋯, ou crée-en un dans Projets.')]));
 }
 
+function projectProgress(project, tasks) {
+  const pr = store.progress(tasks);
+  if (!pr) return h('p', { class: 'muted small' }, 'Aucune tâche');
+  return h('div', { class: 'progress-line' }, progressBar(pr.pct, project), h('span', { class: 'muted small' }, `${pr.pct} % · ${pr.done}/${pr.total}`));
+}
+
+/* ---------- Tâches ---------- */
+
+async function renderTasks(id) {
+  const filter = id === 'none' ? null : id || undefined;
+  await renderBoard(main, {
+    filter,
+    onFilter: (f) => { location.hash = f === undefined ? '#/tasks' : `#/tasks/${f === null ? 'none' : f}`; },
+    header: (onNew) => pageHeader('Tâches', 'À faire, en cours, fait', [
+      filter ? h('a', { class: 'btn wide-only', href: `#/projects/${filter}` }, icon('notes'), 'Notes du projet') : null,
+      h('a', { class: 'icon-btn narrow-only', href: '#/settings', 'aria-label': 'Réglages' }, icon('gear')),
+      h('button', { class: 'btn btn-primary wide-only', onclick: onNew }, icon('plus'), 'Nouvelle tâche'),
+    ]),
+  });
+}
+
 /* ---------- Écrans à venir ---------- */
 
 function renderSoon(title, iconName, text) {
@@ -784,6 +809,9 @@ const onDataChange = debounce(async () => {
   else if (view === 'today') renderToday();
   else if (view === 'projects') renderProjects();
 }, 250);
+
+// Changement venu d'un autre appareil : on redessine aussi le tableau des tâches.
+sync.syncBus.addEventListener('pulled', () => { if (view?.startsWith('tasks')) renderTasks(parseHash().id); });
 store.bus.addEventListener('change', onDataChange);
 
 // Ligne d'état de la synchronisation (barre latérale).

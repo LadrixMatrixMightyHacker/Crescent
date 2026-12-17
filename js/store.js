@@ -226,6 +226,82 @@ export async function deleteProject(id) {
   changed('project', id);
 }
 
+/* ---------- Tâches ---------- */
+
+export const TASK_STATUSES = [
+  { key: 'todo', label: 'À faire' },
+  { key: 'doing', label: 'En cours' },
+  { key: 'done', label: 'Fait' },
+];
+
+// Date du jour au format AAAA-MM-JJ (heure locale).
+export function todayISO(d = new Date()) {
+  const z = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}`;
+}
+
+export async function createTask(fields = {}) {
+  const now = Date.now();
+  const task = {
+    id: uid(),
+    title: '',
+    projectId: null,
+    status: 'todo',
+    start: null,
+    due: null,
+    notes: '',
+    order: now,
+    createdAt: now,
+    updatedAt: now,
+    deleted: false,
+    device: await deviceId(),
+    ...fields,
+  };
+  if (task.status === 'done') task.doneAt = now;
+  await db.put('tasks', task);
+  changed('task', task.id);
+  return task;
+}
+
+export async function getTask(id) {
+  const t = await db.get('tasks', id);
+  return t && !t.deleted ? t : null;
+}
+
+// Tâches vivantes ; projectId : undefined = toutes, null = sans projet.
+export async function listTasks({ projectId } = {}) {
+  const alive = new Set((await db.getAll('projects')).filter((p) => !p.deleted).map((p) => p.id));
+  let tasks = (await db.getAll('tasks')).filter((t) => !t.deleted);
+  for (const t of tasks) if (t.projectId && !alive.has(t.projectId)) t.projectId = null;
+  if (projectId !== undefined) tasks = tasks.filter((t) => (t.projectId || null) === projectId);
+  return tasks.sort((a, b) => (a.order || 0) - (b.order || 0));
+}
+
+export async function saveTask(task) {
+  const prev = await db.get('tasks', task.id);
+  if (task.status === 'done' && prev?.status !== 'done') task.doneAt = Date.now();
+  if (task.status !== 'done') delete task.doneAt;
+  task.updatedAt = Date.now();
+  task.device = await deviceId();
+  await db.put('tasks', task);
+  changed('task', task.id);
+  return task;
+}
+
+export async function deleteTask(id) {
+  const task = await db.get('tasks', id);
+  if (!task) return;
+  await db.put('tasks', { id, deleted: true, updatedAt: Date.now(), device: await deviceId() });
+  changed('task', id);
+}
+
+// Avancement d'un projet : part des tâches terminées.
+export function progress(tasks) {
+  if (!tasks.length) return null;
+  const done = tasks.filter((t) => t.status === 'done').length;
+  return { done, total: tasks.length, pct: Math.round((done / tasks.length) * 100) };
+}
+
 // Rattache une note à un projet (ou la détache avec null), sans toucher à son contenu.
 export async function moveNote(noteId, projectId, role = null) {
   const raw = await db.get('notes', noteId);

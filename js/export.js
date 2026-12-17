@@ -383,8 +383,9 @@ export async function exportEverything() {
   try {
     const notes = await store.listNotes({ all: true });
     const projects = await store.listProjects();
+    const tasks = await store.listTasks();
     const entries = await buildEntries(notes, 'md', true);
-    const raw = { app: 'Crescent', version: 2, exportedAt: new Date().toISOString(), projects, notes };
+    const raw = { app: 'Crescent', version: 3, exportedAt: new Date().toISOString(), projects, tasks, notes };
     entries.push({ name: 'crescent-donnees.json', data: JSON.stringify(raw, null, 2) });
     await saveBlob(await makeZip(entries), `Crescent - sauvegarde - ${today()}.zip`);
   } catch (err) {
