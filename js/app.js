@@ -9,7 +9,7 @@ import * as sync from './sync.js';
 import { renderBoard, taskSheet, progressBar } from './tasks.js';
 import { renderGantt, exitGanttFull } from './gantt.js';
 
-export const APP_VERSION = '1.0.0';
+export const APP_VERSION = '1.0.1';
 
 const NAV = [
   { name: 'notes', label: 'Notes', icon: 'notes' },
@@ -318,15 +318,28 @@ async function refreshList() {
     const main = notes.filter((n) => n.role === 'main');
     const loose = notes.filter((n) => n.role !== 'main' && !known.has(n.categoryId));
     rows.push(...main.map((n) => noteRow(n, n.id === activeId)));
+    // Catégories repliables (1.0.1) : le choix est gardé sur l'appareil. Une recherche déplie tout.
+    const pid = notesState.projectId;
+    const folded = catFolds();
+    const group = (key, name, list, emptyText) => {
+      const closed = !notesState.query && folded.has(`${pid}:${key}`);
+      rows.push(h('div', { class: `cat-head${closed ? ' closed' : ''}` },
+        h('button', {
+          class: 'cat-toggle', type: 'button', 'aria-expanded': String(!closed),
+          title: closed ? 'Déplier' : 'Replier',
+          onclick: () => { toggleCatFold(`${pid}:${key}`); refreshList(); },
+        }, h('span', { class: 'cat-chev' }, icon('down')), h('span', { class: 'cat-name-label' }, name), h('span', { class: 'count' }, String(list.length))),
+        key === '__loose' ? null : h('button', {
+          class: 'cat-edit', type: 'button', title: 'Gérer les catégories', 'aria-label': 'Gérer les catégories',
+          onclick: () => manageCategories(notesState.project),
+        }, icon('edit'))));
+      if (closed) return;
+      rows.push(...(list.length ? list.map((n) => noteRow(n, n.id === activeId)) : [h('p', { class: 'muted small cat-empty' }, emptyText)]));
+    };
     for (const c of cats) {
-      const inCat = notes.filter((n) => n.role !== 'main' && n.categoryId === c.id);
-      rows.push(h('button', { class: 'cat-head', onclick: () => manageCategories(notesState.project) }, h('span', {}, c.name), h('span', { class: 'count' }, String(inCat.length))));
-      rows.push(...(inCat.length ? inCat.map((n) => noteRow(n, n.id === activeId)) : [h('p', { class: 'muted small cat-empty' }, 'Aucune note. Menu ⋯ d’une note > Catégorie.')]));
+      group(c.id, c.name, notes.filter((n) => n.role !== 'main' && n.categoryId === c.id), 'Aucune note. Menu ⋯ d’une note > Catégorie.');
     }
-    if (loose.length) {
-      rows.push(h('div', { class: 'cat-head plain' }, h('span', {}, 'Sans catégorie'), h('span', { class: 'count' }, String(loose.length))));
-      rows.push(...loose.map((n) => noteRow(n, n.id === activeId)));
-    }
+    if (loose.length) group('__loose', 'Sans catégorie', loose);
   }
   notesState.list.replaceChildren(...(notes.length ? rows : [
     h('p', { class: 'muted empty-list' }, notesState.query ? 'Aucune note ne correspond.' : empty),
@@ -344,6 +357,16 @@ async function backupReminder() {
 }
 
 /* ----- Catégories d'un projet ----- */
+
+const CAT_FOLD_KEY = 'crescent.catFold';
+function catFolds() {
+  try { return new Set(JSON.parse(localStorage.getItem(CAT_FOLD_KEY) || '[]')); } catch { return new Set(); }
+}
+function toggleCatFold(k) {
+  const s = catFolds();
+  if (s.has(k)) s.delete(k); else s.add(k);
+  localStorage.setItem(CAT_FOLD_KEY, JSON.stringify([...s]));
+}
 
 async function chooseCategory(note) {
   const project = await store.getProject(note.projectId);

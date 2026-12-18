@@ -733,6 +733,29 @@ a.card:hover { border-color: var(--line-2); background: #121214; }
 .cat-head .count { font-weight: 500; color: var(--faint); }
 button.cat-head:hover { color: var(--text); }
 .cat-empty { padding: 2px 12px 8px; }
+/* 1.0.1 : catégories repliables dans un projet */
+div.cat-head { padding: 0; gap: 2px; }
+.cat-toggle {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; padding: 6px 4px 6px 6px;
+  background: none; border: 0; border-radius: 8px; color: inherit; font: inherit; letter-spacing: inherit;
+  text-transform: inherit; text-align: left; cursor: pointer;
+}
+.cat-toggle:hover { color: var(--text); background: var(--panel-2); }
+.cat-name-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cat-chev { display: inline-flex; flex: none; }
+.cat-chev svg { width: 10px; height: 10px; transition: transform 0.15s; }
+.cat-head.closed .cat-chev svg { transform: rotate(-90deg); }
+.cat-edit {
+  flex: none; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px;
+  background: none; border: 0; border-radius: 8px; color: var(--faint); cursor: pointer;
+}
+.cat-edit svg { width: 14px; height: 14px; }
+.cat-edit:hover { color: var(--text); background: var(--panel-2); }
+@media (max-width: 899px) {
+  .cat-toggle { padding: 10px 4px 10px 8px; }
+  .cat-chev svg { width: 12px; height: 12px; }
+  .cat-edit { width: 38px; height: 38px; }
+}
 .cat-list { display: flex; flex-direction: column; gap: 6px; }
 .cat-item { display: flex; align-items: center; gap: 4px; padding: 6px 6px 6px 14px; border-radius: 12px; background: var(--bg); border: 1px solid var(--line); }
 .cat-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
