@@ -215,10 +215,12 @@ a.card:hover { border-color: var(--line-2); background: #121214; }
   padding: 0; margin: 0;
 }
 .editor-title { font-size: 30px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.2; margin-bottom: 14px; }
-.editor-title::placeholder, .block-input::placeholder { color: var(--faint); }
-.block-input { font-size: 17px; line-height: 1.55; min-height: 1.55em; }
+.editor-title::placeholder { color: var(--faint); }
+.block-input.is-empty::before { content: attr(data-placeholder); color: var(--faint); float: left; height: 0; pointer-events: none; }
+.block-input { font-size: 17px; line-height: 1.55; min-height: 1.55em; min-width: 0; overflow: visible; white-space: pre-wrap; overflow-wrap: anywhere; }
 
-.blocks { display: flex; flex-direction: column; min-height: 200px; cursor: text; }
+.blocks { display: flex; flex-direction: column; min-height: 200px; cursor: text; outline: none; -webkit-user-select: text; user-select: text; }
+.blocks .num, .blocks .checkbox, .blocks .check-date, .blocks .remove-btn { -webkit-user-select: none; user-select: none; }
 .block { position: relative; }
 .block-text { padding: 2px 0; }
 .block-check { display: flex; align-items: flex-start; gap: 12px; padding: 3px 0; }
@@ -766,7 +768,7 @@ div.cat-head { padding: 0; gap: 2px; }
   border-radius: 8px; color: var(--faint); font-size: 13px; opacity: 0; transition: opacity 0.15s;
 }
 .check-date .icon { width: 16px; height: 16px; }
-.block-check:hover .check-date, .block-check:focus-within .check-date, .check-date.set { opacity: 1; }
+.block-check:hover .check-date, .block-check:focus-within .check-date, .block-check.current .check-date, .check-date.set { opacity: 1; }
 .check-date.set { background: var(--panel-2); color: var(--muted); }
 .check-date.late { color: var(--late); background: rgba(240, 128, 111, 0.12); }
 .check-date:hover { color: var(--text); }
@@ -796,7 +798,7 @@ div.cat-head { padding: 0; gap: 2px; }
 .block-heading.is-milestone { display: flex; align-items: baseline; gap: 10px; }
 .block-heading.is-milestone .block-input { flex: 1; }
 .block-heading .check-date { align-self: center; }
-.block-heading:hover .check-date, .block-heading:focus-within .check-date { opacity: 1; }
+.block-heading:hover .check-date, .block-heading:focus-within .check-date, .block-heading.current .check-date { opacity: 1; }
 .ms-diamond { font-size: 12px; line-height: 1; }
 .ms-date.set .ms-diamond { color: var(--today); }
 .block-heading.ms-done .ms-date { color: var(--done); }
