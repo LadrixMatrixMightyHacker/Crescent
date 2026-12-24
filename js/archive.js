@@ -4,7 +4,7 @@
 // Le dossier choisi/
 //   Notes/                     les notes sans projet
 //   Projets/Tous les projets.xlsx   Gantt et tâches de tous les projets
-//   Projets/<projet>/          l'Excel (Gantt et tâches) et la note principale
+//   Projets/<rang> - <projet>/          l'Excel (Gantt et tâches) et la note principale
 //     <catégorie>/             les notes de cette catégorie
 //     Notes sans catégorie/
 //
@@ -113,11 +113,11 @@ async function signature(text) {
 async function readIndex(root) {
   try {
     const j = JSON.parse(await (await (await root.getFileHandle(INDEX)).getFile()).text());
-    if (j?.app === 'Crescent' && j.files) return { files: j.files, dirs: j.dirs || [] };
+    if (j?.app === 'Crescent' && j.files) return { files: j.files, dirs: j.dirs || [], moves: j.moves || [] };
   } catch (err) {
     if (err.name !== 'NotFoundError' && !(err instanceof SyntaxError)) throw err;
   }
-  return { files: {}, dirs: [] };
+  return { files: {}, dirs: [], moves: [] };
 }
 
 /* ---------- Ce qui doit être dans le dossier ---------- */
@@ -136,12 +136,16 @@ function namer() {
 async function wantedFiles() {
   const wanted = [];
   const dirs = ['Notes', 'Projets'];
-  const projects = (await store.listProjects()).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0) || a.id.localeCompare(b.id));
+  const ranked = await store.listProjects();
+  const rank = new Map(ranked.map((p, i) => [p.id, i + 1])); // le numéro de la médaille
+  const projects = [...ranked].sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0) || a.id.localeCompare(b.id));
   const dirOf = new Map(); // projet -> dossier
+  const nameOf = new Map(); // projet -> nom sans le rang
   const catDir = new Map(); // « projet/catégorie » -> dossier
   const projectName = namer();
   for (const p of projects) {
-    const dir = `Projets/${projectName(fileBase(p.name, 'Projet'))}`;
+    nameOf.set(p.id, projectName(fileBase(p.name, 'Projet')));
+    const dir = `Projets/${rank.get(p.id)} - ${nameOf.get(p.id)}`;
     dirOf.set(p.id, dir);
     const catName = namer();
     catDir.set(`${p.id}/`, `${dir}/${catName('Notes sans catégorie')}`);
@@ -166,17 +170,16 @@ async function wantedFiles() {
   for (const p of projects) {
     const dir = dirOf.get(p.id);
     const list = tasks.filter((t) => t.projectId === p.id);
-    wanted.push({ key: `project:${p.id}`, dir, base: split(dir)[1], ext: '.xlsx', content: JSON.stringify(facts(p, list)), data: () => projectWorkbook(p, list) });
+    wanted.push({ key: `project:${p.id}`, dir, base: nameOf.get(p.id), ext: '.xlsx', content: JSON.stringify(facts(p, list)), data: () => projectWorkbook(p, list) });
   }
   if (projects.length || tasks.length) {
-    const ranked = await store.listProjects();
     wanted.push({
       key: 'all:', dir: 'Projets', base: 'Tous les projets', ext: '.xlsx',
       content: JSON.stringify([...ranked, null].map((p) => facts(p, tasks.filter((t) => (t.projectId || null) === (p?.id || null))))),
       data: () => generalWorkbook(ranked, tasks),
     });
   }
-  return { wanted, dirs };
+  return { wanted, dirs, dirOf };
 }
 
 // Garde le nom déjà attribué s'il convient encore, sinon en cherche un libre.
@@ -191,6 +194,70 @@ async function pickPath(root, w, current, taken) {
     const path = `${w.dir && `${w.dir}/`}${w.base}${i > 1 ? ` (${i})` : ''}${w.ext}`;
     if (!taken.has(path.toLowerCase()) && !(await exists(root, path))) return path;
   }
+}
+
+/* ---------- Documents personnels d'un dossier de projet renommé ---------- */
+
+async function hasEntry(dir, name) {
+  for (const get of ['getFileHandle', 'getDirectoryHandle']) {
+    try {
+      await dir[get](name);
+      return true;
+    } catch (err) {
+      if (err.name === 'TypeMismatchError') return true;
+      if (err.name !== 'NotFoundError') throw err;
+    }
+  }
+  return false;
+}
+
+// Déplace un fichier sans jamais en remplacer un autre. L'original n'est effacé
+// qu'une fois la copie complète ; s'il ne peut pas l'être, la copie est retirée.
+async function moveFile(src, handle, dst) {
+  const dot = handle.name.lastIndexOf('.');
+  const [stem, ext] = dot > 0 ? [handle.name.slice(0, dot), handle.name.slice(dot)] : [handle.name, ''];
+  let name = handle.name;
+  for (let i = 2; await hasEntry(dst, name); i++) name = `${stem} (${i})${ext}`;
+  const file = await handle.getFile();
+  try {
+    const copy = await dst.getFileHandle(name, { create: true });
+    await file.stream().pipeTo(await copy.createWritable());
+    if ((await copy.getFile()).size !== file.size) throw new Error('copie incomplète');
+    const now = await handle.getFile();
+    if (now.size !== file.size || now.lastModified !== file.lastModified) throw new Error('modifié pendant la copie');
+    await src.removeEntry(handle.name);
+  } catch (err) {
+    // L'original est-il toujours là ? Sinon la copie est la seule : on la garde.
+    if (await hasEntry(src, handle.name)) await dst.removeEntry(name).catch(() => {});
+    throw err;
+  }
+}
+
+// Déplace ce qui reste d'un ancien dossier de projet. Renvoie les noms restés sur place.
+async function moveLeftovers(src, openDst, path, ours, made) {
+  const left = [];
+  const entries = [];
+  for await (const e of src.values()) entries.push(e);
+  for (const e of entries) {
+    const p = `${path}/${e.name}`;
+    if (ours.has(p.toLowerCase())) { left.push(e.name); continue; }
+    try {
+      if (e.kind === 'file') {
+        await moveFile(src, e, await openDst());
+        continue;
+      }
+      const openSub = async () => (await openDst()).getDirectoryHandle(e.name, { create: true });
+      if (!made.has(p)) await openSub(); // un dossier créé par toi suit, même vide
+      const rest = await moveLeftovers(e, openSub, p, ours, made);
+      left.push(...rest);
+      if (!rest.length) await src.removeEntry(e.name);
+    } catch (err) {
+      if (err.name === 'NotAllowedError') throw err;
+      console.warn('Déplacement', p, err);
+      left.push(e.name);
+    }
+  }
+  return left;
 }
 
 /* ---------- Archivage ---------- */
@@ -280,13 +347,14 @@ async function clearOld(dir, name, known) {
 
 async function writeAll(dir, force) {
   const { root, old } = await locate(dir);
-  const { files: index, dirs: oldDirs } = await readIndex(root);
+  const { files: index, dirs: oldDirs, moves } = await readIndex(root);
   const present = await presentFiles(root, index);
   const made = new Set(oldDirs); // dossiers créés par Crescent
   const taken = new Set(Object.values(index).map((f) => f.path.toLowerCase()));
   const failed = [];
   let written = 0;
   let touched = false;
+  const saveIndex = () => writeFile(root, INDEX, JSON.stringify({ app: 'Crescent', files: index, dirs: [...made], moves }, null, 1));
   const attempt = async (path, fn) => {
     try {
       await fn();
@@ -299,7 +367,13 @@ async function writeAll(dir, force) {
     }
   };
   try {
-    const { wanted, dirs } = await wantedFiles();
+    const { wanted, dirs, dirOf } = await wantedFiles();
+    // Projets dont le dossier change de nom (rang ou titre).
+    for (const [id, to] of dirOf) {
+      const file = index[`project:${id}`];
+      const from = file && split(file.path)[0].join('/');
+      if (from && from !== to && !moves.some((m) => m.id === id && m.from === from)) moves.push({ id, from });
+    }
     // D'abord effacer : une note verrouillée ne doit pas laisser de copie lisible.
     const keep = new Set(wanted.map((w) => w.key));
     const canDrop = await disposable();
@@ -337,6 +411,28 @@ async function writeAll(dir, force) {
       if (!k.startsWith('old:') || failed.includes(split(f.path)[1])) continue;
       if (await attempt(f.path, () => removeFile(root, f.path))) { delete index[k]; touched = true; }
     }
+    // Tes propres documents suivent leur projet dans son nouveau dossier.
+    if (moves.length) {
+      touched = true;
+      await saveIndex();
+      const current = new Set([...dirOf.values()].map((d) => d.toLowerCase()));
+      const ours = new Set(Object.values(index).map((f) => f.path.toLowerCase()));
+      for (const m of [...moves]) {
+        const to = dirOf.get(m.id);
+        let left = [];
+        if (to && !current.has(m.from.toLowerCase())) {
+          try {
+            const src = await openDir(root, m.from.split('/'));
+            left = await moveLeftovers(src, () => openDir(root, to.split('/'), true), m.from, ours, made);
+            if (!left.length) await removeFile(root, m.from);
+          } catch (err) {
+            if (err.name !== 'NotFoundError') throw err; // déjà parti
+          }
+        }
+        failed.push(...left);
+        if (!left.length) moves.splice(moves.indexOf(m), 1);
+      }
+    }
     // Dossiers devenus inutiles, du plus profond au moins profond. Le navigateur
     // refuse d'effacer un dossier qui contient encore quelque chose, et c'est voulu.
     const need = new Set([...dirs, ...Object.values(index).map((f) => split(f.path)[0].join('/'))].map((d) => d.toLowerCase()));
@@ -349,7 +445,7 @@ async function writeAll(dir, force) {
       } catch { /* pas vide */ }
     }
   } finally {
-    if (touched) await writeFile(root, INDEX, JSON.stringify({ app: 'Crescent', files: index, dirs: [...made] }, null, 1));
+    if (touched) await saveIndex();
   }
   if (!failed.length) {
     const canDrop = await disposable();
@@ -449,7 +545,7 @@ export async function renderSettingsSection(el) {
   const rerender = () => (el.isConnected ? renderSettingsSection(el) : null);
   shown = rerender;
   const title = h('h2', {}, 'Dossier de tes projets sur ton PC');
-  const what = 'Un dossier « Notes » pour tes notes sans projet, et un dossier « Projets » avec un Excel général et un dossier par projet (Excel, note principale, un dossier par catégorie), remis à jour à chaque synchronisation tant que Crescent est ouvert sur ton PC.';
+  const what = 'Un dossier « Notes » pour tes notes sans projet, et un dossier « Projets » avec un Excel général et un dossier par projet, numéroté selon ton classement (Excel, note principale, un dossier par catégorie), remis à jour à chaque synchronisation tant que Crescent est ouvert sur ton PC.';
   if (!supported()) {
     el.replaceChildren(title, h('p', { class: 'muted' }, onPhone()
       ? `${what} À activer depuis le PC : ce que tu écris ici y arrivera par la synchronisation.`
@@ -477,7 +573,7 @@ export async function renderSettingsSection(el) {
   el.replaceChildren(title,
     h('p', {}, `Dossier : ${label}`),
     status,
-    h('p', { class: 'muted small' }, 'Sens unique : modifier un de ces fichiers ne change rien dans Crescent, et ta modification sera remplacée. Une note supprimée ou verrouillée dans Crescent disparaît aussi du dossier. Les documents que tu y ajoutes toi-même ne sont jamais touchés. Tu peux renommer ce dossier : il suffira de le choisir à nouveau ici.'),
+    h('p', { class: 'muted small' }, 'Sens unique : modifier un de ces fichiers ne change rien dans Crescent, et ta modification sera remplacée. Une note supprimée ou verrouillée dans Crescent disparaît aussi du dossier. Les documents que tu y ajoutes toi-même ne sont jamais effacés : ils suivent leur projet quand son numéro ou son nom change. Tu peux renommer ce dossier : il suffira de le choisir à nouveau ici.'),
     h('div', { class: 'row' },
       granted
         ? h('button', { class: 'btn btn-primary', onclick: async () => { if (await archiveNow({ force: true })) toast('Dossier entièrement mis à jour'); rerender(); } }, icon('sync'), 'Tout réécrire maintenant')
