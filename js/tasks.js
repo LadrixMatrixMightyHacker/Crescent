@@ -59,7 +59,7 @@ function dateChip(task) {
 
 /* ---------- Carte de tâche ---------- */
 
-function taskCard(task, projects, { onChange, showProject = true, draggable = false, statusChip = false, next = draggable, msName = '' } = {}) {
+function taskCard(task, projects, { onChange, showProject = true, draggable = false, statusChip = false } = {}) {
   const project = task.projectId ? projects.get(task.projectId) : null;
   const done = task.status === 'done';
   const toggle = async (e) => {
@@ -89,13 +89,12 @@ function taskCard(task, projects, { onChange, showProject = true, draggable = fa
       task.status === 'doing' && (!draggable || statusChip) ? h('span', { class: 'chip doing-chip' }, 'En cours') : null,
       showProject && project ? h('span', { class: 'chip project-chip' }, tile(project, 'mini'), project.name) : null,
       task.milestone ? h('span', { class: 'chip', title: 'Jalon' }, '◆ Jalon') : null,
-      msName ? h('span', { class: 'chip ms-chip', title: `Jalon : ${msName}` }, h('span', { class: 'msd' }, '◆'), h('span', { class: 'ms-chip-name' }, msName)) : null,
       dateChip(task),
       task.notes ? h('span', { class: 'chip', title: 'Description' }, icon('text')) : null,
       task.noteId ? h('span', { class: 'chip', title: 'Case à cocher d’une note' }, icon('notes')) : null,
     ),
   ),
-  next && !done ? h('button', { class: 'task-next', title: `Passer à « ${statusLabel(NEXT[task.status])} »`, 'aria-label': `Passer à ${statusLabel(NEXT[task.status])}`, onclick: advance }, icon('back')) : null,
+  draggable && !done ? h('button', { class: 'task-next', title: `Passer à « ${statusLabel(NEXT[task.status])} »`, 'aria-label': `Passer à ${statusLabel(NEXT[task.status])}`, onclick: advance }, icon('back')) : null,
   );
   if (draggable) {
     card.addEventListener('dragstart', (e) => {
@@ -362,72 +361,92 @@ export async function renderBoard(container, { project, header }) {
   );
 }
 
-/* ---------- Toutes les tâches, rangées par projet (onglet Tâches) ---------- */
+/* ---------- Toutes les tâches (onglet Tâches) : par statut, puis par projet et par jalon ---------- */
 
-const doneShown = new Set(); // projets dont les tâches faites sont affichées
+let allCol = 'todo'; // colonne affichée sur téléphone
 
 export async function renderAllTasks(container, { header, projectHref }) {
   const refresh = () => renderAllTasks(container, { header, projectHref });
   const list = await store.listProjects();
   const projects = new Map(list.map((p) => [p.id, p]));
-  const all = await store.listTasks();
-  const msNames = new Map(all.filter((t) => t.milestone).map((t) => [t.id, t.title]));
-  const tasks = all.filter((t) => !t.milestone); // les jalons se lisent dans leur projet et dans le Gantt
-  const of = (id) => tasks.filter((t) => (t.projectId || null) === id).sort(sortTasks);
-  const groups = [...list.map((p) => ({ key: p.id, project: p, tasks: of(p.id) })), { key: 'none', project: null, tasks: of(null) }]
-    // Un projet terminé ou abandonné n'apparaît que s'il lui reste des tâches ouvertes.
-    .filter((g) => !['termine', 'abandonne'].includes(g.project?.state) || g.tasks.some((t) => t.status !== 'done'));
-
-  const folded = readFold();
-  const foldKey = (g) => `all:${g.key}`;
-  const allClosed = groups.every((g) => folded.has(foldKey(g)));
-  const foldAll = h('button', { class: 'gfold-all', type: 'button', onclick: () => {
-    const cur = readFold();
-    for (const g of groups) if (allClosed) cur.delete(foldKey(g)); else cur.add(foldKey(g));
-    localStorage.setItem(FOLD_KEY, JSON.stringify([...cur]));
-    refresh();
-  } }, allClosed ? 'Tout déplier' : 'Tout replier');
-
-  const open = tasks.filter((t) => t.status !== 'done');
-  const late = open.filter((t) => dueState(t) === 'late').length;
-  const summary = h('div', { class: 'all-summary' },
-    h('span', { class: 'muted small' }, `${open.length} tâche${open.length > 1 ? 's' : ''} à faire`, late ? h('span', { class: 'late-count' }, ` · ${late} en retard`) : null),
-    groups.length > 1 ? foldAll : null);
-
-  const sections = groups.map((g) => {
-    const name = g.project?.name || 'Sans projet';
-    const closed = folded.has(foldKey(g));
-    const todo = g.tasks.filter((t) => t.status !== 'done');
-    const done = g.tasks.filter((t) => t.status === 'done');
-    const showDone = doneShown.has(g.key);
-    const card = (t) => taskCard(t, projects, { onChange: refresh, showProject: false, next: true, msName: msNames.get(t.milestoneId) });
-    const head = h('div', { class: 'ms-list-head' },
-      h('button', { class: `gfold ${closed ? 'closed' : ''}`, type: 'button', title: closed ? 'Déplier' : 'Replier', 'aria-label': `${closed ? 'Déplier' : 'Replier'} « ${name} »`, 'aria-expanded': String(!closed), onclick: () => { toggleKey(foldKey(g)); refresh(); } }, icon('down')),
-      h(g.project ? 'a' : 'div', { class: `ms-group-head ${g.project ? '' : 'plain'}`, href: g.project ? projectHref(g.project) : null, title: g.project ? 'Ouvrir les tâches du projet' : null },
-        g.project ? tile(g.project) : null,
-        h('span', { class: 'ms-name' }, name),
-        g.tasks.length ? h('span', { class: 'count' }, `${done.length}/${g.tasks.length}`) : null));
-    return h('section', { class: 'col', dataset: { key: g.key } }, head,
-      closed ? null : h('div', { class: 'col-list' }, ...todo.map(card)),
-      closed ? null : quickAdd(`all:${g.key}`, {
-        label: `Ajouter une tâche dans ${name}`,
-        withDoing: true,
-        onAdd: async (fields) => { await store.createTask({ ...fields, projectId: g.project?.id || null }); await refresh(); },
-      }),
-      closed || !done.length ? null : h('button', { class: 'done-toggle', type: 'button', 'aria-expanded': String(showDone), onclick: () => { if (showDone) doneShown.delete(g.key); else doneShown.add(g.key); refresh(); } },
-        `${showDone ? 'Masquer' : 'Afficher'} ${done.length > 1 ? `les ${done.length} tâches faites` : 'la tâche faite'}`),
-      closed || !showDone ? null : h('div', { class: 'col-list' }, ...done.map(card)));
+  const tasks = await store.listTasks();
+  const groups = [...list, null].map((project) => {
+    const mine = tasks.filter((t) => (t.projectId || null) === (project?.id || null));
+    return { project, tasks: mine, milestones: store.sortMilestones(mine) };
   });
 
-  mount(container, header(async () => { if (await taskSheet(null, {})) refresh(); }), summary, h('div', { class: 'ms-list' }, ...sections));
+  // Dans une colonne : le projet, puis ses tâches liées au même jalon, puis les autres.
+  const groupParts = (g, status) => {
+    const inCol = g.tasks.filter((t) => !t.milestone && t.status === status).sort(sortTasks);
+    const card = (t) => taskCard(t, projects, { onChange: refresh, showProject: false, draggable: true });
+    const msIds = new Set(g.milestones.map((m) => m.id));
+    const parts = [];
+    for (const m of g.milestones) {
+      const mine = inCol.filter((t) => t.milestoneId === m.id);
+      // Un jalon encore sans tâche reste visible dans la colonne de son propre statut.
+      const empty = m.status === status && !g.tasks.some((t) => !t.milestone && t.milestoneId === m.id);
+      if (mine.length || empty) parts.push(msHead(m, refresh, [], store.milestoneReached(m, g.tasks)), ...mine.map(card));
+    }
+    const loose = inCol.filter((t) => !msIds.has(t.milestoneId));
+    if (loose.length && parts.length) parts.push(h('div', { class: 'ms-group-head plain' }, h('span', { class: 'ms-name' }, 'Sans jalon')));
+    parts.push(...loose.map(card));
+    if (!parts.length) return null;
+    const name = g.project?.name || 'Sans projet';
+    return h('div', { class: 'proj-group', dataset: { project: g.project?.id || 'none' } },
+      h(g.project ? 'a' : 'div', { class: `proj-group-head ${g.project ? '' : 'plain'}`, href: g.project ? projectHref(g.project) : null, title: g.project ? 'Ouvrir les tâches du projet' : null },
+        g.project ? tile(g.project) : null, h('span', { class: 'ms-name' }, name), h('span', { class: 'count' }, String(inCol.length))),
+      ...parts);
+  };
+
+  const count = (key) => tasks.filter((t) => !t.milestone && t.status === key).length;
+  const tabs = h('div', { class: 'board-tabs segmented' }, ...STATUS.map((st) => h('button', {
+    class: st.key === allCol ? 'active' : '', dataset: { key: st.key },
+    onclick: () => {
+      allCol = st.key;
+      board.querySelectorAll('.col').forEach((el) => el.classList.toggle('show', el.dataset.key === allCol));
+      tabs.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.key === allCol));
+    },
+  }, st.label, h('span', { class: 'count' }, String(count(st.key))))));
+
+  const board = h('div', { class: 'board' }, ...STATUS.map((st) => {
+    const col = h('section', { class: `col col-${st.key} ${st.key === allCol ? 'show' : ''}`, dataset: { key: st.key } },
+      h('div', { class: 'col-head' }, h('h2', {}, st.label), h('span', { class: 'count' }, String(count(st.key)))),
+      st.key === 'done' ? null : quickAdd(`all:${st.key}`, {
+        label: `Ajouter une tâche dans ${st.label}`,
+        projects: list,
+        onAdd: async (fields) => { await store.createTask({ ...fields, status: st.key }); await refresh(); },
+      }),
+      h('div', { class: 'col-list' }, ...groups.map((g) => groupParts(g, st.key))));
+    col.addEventListener('dragover', (e) => { e.preventDefault(); col.classList.add('over'); });
+    col.addEventListener('dragleave', (e) => { if (!col.contains(e.relatedTarget)) col.classList.remove('over'); });
+    col.addEventListener('drop', async (e) => {
+      e.preventDefault();
+      col.classList.remove('over');
+      const t = await store.getTask(e.dataTransfer.getData('text/plain'));
+      if (!t || t.status === st.key) return;
+      t.status = st.key;
+      await store.saveTask(t);
+      refresh();
+    });
+    return col;
+  }));
+
+  mount(container, header(async () => { if (await taskSheet(null, {})) refresh(); }), tabs, board);
 }
 
 /* ---------- Ligne d'ajout : titre, puis date et statut en un toucher ---------- */
 
+let lastProject = ''; // dernier projet choisi, gardé pour enchaîner les ajouts
 const drafts = new Map(); // saisies en cours, pour qu'un redessin ne les efface pas
 
-function quickAdd(key, { label, withDoing, onAdd }) {
+let pressing = false; // bouton de souris ou doigt appuyé
+document.addEventListener('pointerdown', () => { pressing = true; }, true);
+for (const type of ['pointerup', 'pointercancel', 'dragend']) document.addEventListener(type, () => { pressing = false; }, true);
+
+// projects : propose aussi le choix du projet (onglet Tâches).
+function quickAdd(key, { label, withDoing, projects, onAdd }) {
   const draft = drafts.get(key) || { title: '', due: null, doing: false };
+  const projectName = () => projects?.find((p) => p.id === lastProject)?.name || '';
   const today = store.todayISO();
   const presets = [['Aujourd’hui', today], ['Demain', addDays(today, 1)], ['Dans 7 jours', addDays(today, 7)]];
   const keep = () => { if (draft.title || draft.due || draft.doing) drafts.set(key, draft); else drafts.delete(key); };
@@ -442,9 +461,13 @@ function quickAdd(key, { label, withDoing, onAdd }) {
   date.addEventListener('click', () => { try { date.showPicker?.(); } catch { /* le navigateur ouvre son propre choix */ } });
   date.addEventListener('change', () => { draft.due = date.value || null; keep(); paint(); });
   const doing = withDoing ? chip('En cours', () => { draft.doing = !draft.doing; }) : null;
+  const projectText = h('span', { class: 'quick-project-name' });
+  const projectSel = projects?.length ? h('select', { 'aria-label': 'Projet de la tâche', onchange: () => { lastProject = projectSel.value; paint(); } },
+    h('option', { value: '' }, 'Sans projet'), ...projects.map((p) => h('option', { value: p.id }, p.name))) : null;
+  const projectChip = projectSel ? h('label', { class: 'quick-chip quick-date' }, projectText, projectSel) : null;
   const add = h('button', { class: 'btn btn-primary quick-submit', type: 'button', onpointerdown: (e) => e.preventDefault(), onmousedown: (e) => e.preventDefault(), onclick: () => submit() }, 'Ajouter');
   const el = h('div', { class: 'quick', dataset: { quick: key } }, input,
-    h('div', { class: 'quick-more' }, h('div', { class: 'quick-chips' }, ...dayChips.map(([b]) => b), dateChip, doing), add));
+    h('div', { class: 'quick-more' }, h('div', { class: 'quick-chips' }, projectChip, ...dayChips.map(([b]) => b), dateChip, doing), add));
 
   const press = (b, on) => { b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); };
   function paint() {
@@ -454,6 +477,11 @@ function quickAdd(key, { label, withDoing, onAdd }) {
     dateText.textContent = custom ? dayLabel(draft.due) : 'Date…';
     date.value = draft.due || '';
     if (doing) press(doing, draft.doing);
+    if (projectChip) {
+      projectText.textContent = projectName() || 'Projet…';
+      projectSel.value = projectName() ? lastProject : '';
+      projectChip.classList.toggle('on', !!projectName());
+    }
     add.disabled = !draft.title.trim();
     el.classList.toggle('open', drafts.has(key) || el.contains(document.activeElement));
   }
@@ -463,6 +491,7 @@ function quickAdd(key, { label, withDoing, onAdd }) {
     if (!title || busy) return;
     busy = true;
     const fields = { title, due: draft.due, status: draft.doing ? 'doing' : 'todo' };
+    if (projects) fields.projectId = projectName() ? lastProject : null;
     input.focus({ preventScroll: true });
     drafts.delete(key);
     await onAdd(fields);
@@ -474,7 +503,13 @@ function quickAdd(key, { label, withDoing, onAdd }) {
     paint();
     if (!wasOpen) el.scrollIntoView({ block: 'nearest' }); // les boutons ne restent pas cachés sous la barre du bas
   });
-  el.addEventListener('focusout', () => setTimeout(paint));
+  // Se refermer décale les cartes : attendre la fin du clic (ou du glisser) pour ne pas le faire rater.
+  el.addEventListener('focusout', () => {
+    if (!pressing) { setTimeout(paint, 60); return; }
+    const end = new AbortController();
+    const close = () => { end.abort(); setTimeout(paint, 60); };
+    for (const type of ['pointerup', 'dragend']) document.addEventListener(type, close, { capture: true, signal: end.signal });
+  });
   paint();
   return el;
 }
