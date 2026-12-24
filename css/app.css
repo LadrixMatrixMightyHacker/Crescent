@@ -1037,10 +1037,11 @@ a.proj-head:hover span:last-child { text-decoration: underline; text-underline-o
   body[data-view='gantt'] .gantt-page .gantt-head .filter-bar { order: 4; flex: 1 0 100%; flex-wrap: wrap; overflow: hidden auto; max-height: 176px; padding: 2px 0; }
 }
 
-/* ---------- Dates dans une note : sur téléphone, la fin seule pour laisser la place au texte ---------- */
-.date-short { display: none; }
+/* ---------- Dates dans une note : sur téléphone, sous le texte pour lui laisser toute la largeur ---------- */
 @media (max-width: 899px) {
-  .check-date .date-full, .block-check .check-date.set .icon { display: none; }
-  .check-date .date-short { display: inline; }
-  .check-date.set { padding: 0 8px; }
+  .block:has(> .check-date.set) { flex-wrap: wrap; row-gap: 0; }
+  .block-check:has(> .check-date.set) .block-input { flex: 1 1 calc(100% - 38px); min-width: 0; }
+  .block-heading:has(> .check-date.set) .block-input { flex: 1 1 calc(100% - 64px); min-width: 0; }
+  .block .check-date.set { flex: none; height: 28px; margin: 0 0 2px; padding: 0 8px 0 0; background: none; font-size: 13px; }
+  .block-check .check-date.set { margin-left: 38px; }
 }
