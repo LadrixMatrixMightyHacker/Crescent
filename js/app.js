@@ -10,7 +10,7 @@ import * as archive from './archive.js';
 import { renderBoard, renderAllTasks, taskSheet, progressBar } from './tasks.js';
 import { renderGantt, exitGanttFull } from './gantt.js';
 
-export const APP_VERSION = '1.2.1';
+export const APP_VERSION = '1.3.0';
 
 const NAV = [
   { name: 'notes', label: 'Notes', icon: 'notes' },
@@ -26,6 +26,7 @@ const notesCount = h('span', { class: 'count' });
 const projectsCount = h('span', { class: 'count' });
 const sidebarProjects = h('div', { class: 'side-projects' });
 const syncLine = h('div', { class: 'sync-line' });
+const archiveLine = h('a', { href: '#/settings', class: 'sync-line' });
 const offlinePill = h('div', { class: 'offline-pill', hidden: navigator.onLine }, 'Hors connexion · tout reste enregistré ici');
 
 function navLink(item, extra) {
@@ -47,6 +48,7 @@ const sidebar = h('aside', { class: 'sidebar' },
   ),
   h('div', { class: 'sidebar-bottom' },
     syncLine,
+    archiveLine,
     h('a', { href: '#/settings', class: 'nav-link', dataset: { route: 'settings' } }, icon('gear'), h('span', { class: 'label' }, 'Réglages')),
   ),
 );
@@ -1066,6 +1068,7 @@ async function renderSettings() {
   main.replaceChildren(h('div', { class: 'page narrow' },
     pageHeader('Réglages', `Version ${APP_VERSION}`),
     syncSection,
+    archiveSection,
     h('section', { class: 'panel settings' },
       h('h2', {}, 'Installer sur cet appareil'),
       installBlock,
@@ -1100,9 +1103,8 @@ async function renderSettings() {
       ),
       h('p', { class: 'muted small' }, 'La restauration ajoute ce qui manque et reprend les versions plus récentes. Elle n’écrase jamais une note plus récente que celle de la sauvegarde. Pour exporter seulement certaines notes, utilise la sélection dans la liste, le menu ⋯ d’une note ou celui d’un projet.'),
     ),
-    archiveSection,
   ));
-  archive.renderSettingsSection(archiveSection, () => { if (view === 'settings') renderSettings(); });
+  archive.renderSettingsSection(archiveSection);
   sync.renderSettingsSection(syncSection, () => { if (view === 'settings') renderSettings(); });
 }
 
@@ -1165,6 +1167,14 @@ function paintSync() {
   syncLine.className = `sync-line ${s.level || ''}`;
 }
 sync.syncBus.addEventListener('status', paintSync);
+
+// Ligne d'état du dossier du PC : un raccourci vers son réglage.
+async function paintArchive() {
+  const s = await archive.summary();
+  archiveLine.replaceChildren(...(s ? [icon('projects'), h('span', {}, s.text)] : []));
+  archiveLine.className = `sync-line ${s?.level || ''}`;
+}
+archive.archiveBus.addEventListener('status', paintArchive);
 sync.syncBus.addEventListener('pulled', async () => {
   onDataChange();
   // Une note ouverte modifiée sur un autre appareil : on la recharge si on n'est pas en train d'écrire.
@@ -1218,6 +1228,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
 
 onDataChange();
 paintSync();
+paintArchive();
 route();
 store.linkExistingMilestones().catch((e) => console.warn(e));
 sync.start();
