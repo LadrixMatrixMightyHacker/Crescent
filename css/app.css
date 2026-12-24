@@ -1024,3 +1024,15 @@ a.proj-head:hover span:last-child { text-decoration: underline; text-underline-o
   .ms-list-head .ms-name { flex: 1 1 60%; }
   .ms-list-head .ms-date-chip { order: 1; flex: 1 0 100%; padding-left: 19px; }
 }
+
+/* ---------- Gantt sur PC : les projets ont leur propre ligne, tous visibles ---------- */
+@media (min-width: 900px) and (min-height: 541px) {
+  .gantt-page { display: flex; flex-direction: column; max-height: 100vh; }
+  .gantt-page > * { flex: none; }
+  body[data-view='gantt'] .gantt-page .gantt-scroll { flex: 0 1 auto; min-height: 240px; max-height: none; }
+  body[data-view='gantt'] .gantt-page .gantt-head { flex-wrap: wrap; row-gap: 12px; }
+  body[data-view='gantt'] .gantt-page .gantt-head .page-title { flex: 1 0 auto; }
+  .gantt-head .gantt-tools { display: contents; }
+  .gantt-head .zoom-bar { order: 2; flex: none; }
+  body[data-view='gantt'] .gantt-page .gantt-head .filter-bar { order: 4; flex: 1 0 100%; flex-wrap: wrap; overflow: hidden auto; max-height: 176px; padding: 2px 0; }
+}
