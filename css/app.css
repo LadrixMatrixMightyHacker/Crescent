@@ -943,7 +943,7 @@ button.state-chip { cursor: pointer; }
 .project-card.st-termine, .project-card.st-abandonne { opacity: 0.6; }
 .grw.group .gopen .state-dot { width: 8px; height: 8px; }
 
-/* ---------- 1.0.2 : tâches par jalon en liste, fiche de tâche sur téléphone ---------- */
+/* ---------- 1.0.3 : tâches par jalon en liste, fiche de tâche sur téléphone ---------- */
 .ms-list { display: flex; flex-direction: column; gap: 14px; max-width: 980px; }
 .ms-list .col { min-height: 0; padding: 10px 14px; }
 .ms-list-head { display: flex; align-items: center; gap: 6px; }

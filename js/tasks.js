@@ -239,6 +239,8 @@ export async function renderBoard(container, { filter, onFilter, header }) {
   const modes = [cats.length ? ['cat', 'Par catégorie'] : null, milestones.length ? ['ms', 'Par jalon'] : null, ['status', 'Par statut']].filter(Boolean);
   let mode = viewMode[filter] || (cats.length ? 'cat' : 'status');
   if (!modes.some(([k]) => k === mode)) mode = 'status';
+  // Un jalon n'est barré que s'il est « Fait » et qu'il ne lui reste aucune tâche ouverte.
+  const reached = (m) => m.status === 'done' && !tasks.some((t) => !t.milestone && t.milestoneId === m.id && t.status !== 'done');
   const msOf = (t) => (msIds.has(t.milestoneId) ? t.milestoneId : null);
 
   const chipsBar = h('div', { class: 'filter-bar' },
@@ -297,7 +299,7 @@ export async function renderBoard(container, { filter, onFilter, header }) {
       const parts = [];
       for (const m of milestones) {
         const mine = inCol.filter((t) => !t.milestone && msOf(t) === m.id);
-        if (mine.length || m.status === c.key) parts.push(msHead(m, refresh, []), ...mine.map(card));
+        if (mine.length || m.status === c.key) parts.push(msHead(m, refresh, [], reached(m)), ...mine.map(card));
       }
       const loose = inCol.filter((t) => !t.milestone && !msOf(t));
       if (loose.length) parts.push(h('div', { class: 'ms-group-head plain' }, h('span', { class: 'ms-name' }, 'Sans jalon')), ...loose.map(card));
@@ -324,7 +326,7 @@ export async function renderBoard(container, { filter, onFilter, header }) {
     };
     const shown = grouped ? inCol.filter((t) => !t.milestone).length : inCol.length;
     const col = h('section', { class: `col col-${c.key} ${c.key === mobileCol[modeKey] ? 'show' : ''}`, dataset: { key: c.key } },
-      asList ? msListHead(c, inCol, { closed, toggleFold, refresh })
+      asList ? msListHead(c, inCol, { closed, toggleFold, refresh, reached: !!c.ms && reached(c.ms) })
         : h('div', { class: 'col-head' }, h('h2', {}, c.label), h('span', { class: 'count' }, mode === 'status' ? String(shown) : `${open}/${inCol.length}`)),
       closed ? null : list,
       closed || c.key === 'done' ? null : quick,
@@ -371,17 +373,17 @@ function msMeta(m, list) {
   ];
 }
 
-function msHead(m, refresh, list) {
-  return h('button', { class: `ms-group-head ${m.status === 'done' ? 'reached' : ''}`, title: 'Ouvrir le jalon', onclick: async () => { if (await taskSheet(m)) refresh(); } },
+function msHead(m, refresh, list, reached) {
+  return h('button', { class: `ms-group-head ${reached ? 'reached' : ''}`, title: 'Ouvrir le jalon', onclick: async () => { if (await taskSheet(m)) refresh(); } },
     h('span', { class: 'msd' }, '◆'), h('span', { class: 'ms-name' }, m.title), ...msMeta(m, list));
 }
 
 // Vue par jalon : flèche pour replier, puis le jalon (un clic l'ouvre), sa date et son avancement.
-function msListHead(c, list, { closed, toggleFold, refresh }) {
+function msListHead(c, list, { closed, toggleFold, refresh, reached }) {
   const label = `${closed ? 'Déplier' : 'Replier'} « ${c.label} »`;
   return h('div', { class: 'ms-list-head' },
     h('button', { class: `gfold ${closed ? 'closed' : ''}`, type: 'button', title: closed ? 'Déplier' : 'Replier', 'aria-label': label, 'aria-expanded': String(!closed), onclick: toggleFold }, icon('down')),
-    c.ms ? msHead(c.ms, refresh, list)
+    c.ms ? msHead(c.ms, refresh, list, reached)
       : h('div', { class: 'ms-group-head plain' }, h('span', { class: 'ms-name' }, c.label), h('span', { class: 'count' }, `${list.filter((t) => t.status === 'done').length}/${list.length}`)));
 }
 
