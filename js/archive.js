@@ -541,7 +541,7 @@ export async function archiveNow({ force = false } = {}) {
     const res = await navigator.locks.request('crescent-archive', () => writeAll(dir, force));
     const time = new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit' }).format(new Date());
     if (res.failed.length) {
-      setState('warn', `Pas encore à jour : ${res.failed.slice(0, 3).join(', ')}${res.failed.length > 3 ? '…' : ''}. Ferme ce fichier s’il est ouvert ; je réessaie tout seul.`);
+      setState('warn', `Pas encore à jour : ${res.failed.slice(0, 3).join(', ')}${res.failed.length > 3 ? '…' : ''}. Ferme ce fichier s’il est ouvert, ou raccourcis son nom s’il est très long ; je réessaie tout seul.`);
       schedule(60000);
       return false;
     }
