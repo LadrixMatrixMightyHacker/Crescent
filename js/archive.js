@@ -65,9 +65,15 @@ async function openDir(root, parts, create = false) {
 
 const split = (path) => { const parts = path.split('/'); return [parts.slice(0, -1), parts[parts.length - 1]]; };
 
+// Brouillon que le navigateur laisse à côté d'un fichier si on l'arrête en pleine écriture.
+const DRAFT = '.crswap';
+const dropDraft = (dir, name) => dir.removeEntry(name + DRAFT).catch(() => {});
+
 async function writeFile(root, path, data) {
   const [dirs, name] = split(path);
-  const file = await (await openDir(root, dirs, true)).getFileHandle(name, { create: true });
+  const dir = await openDir(root, dirs, true);
+  await dropDraft(dir, name);
+  const file = await dir.getFileHandle(name, { create: true });
   const out = await file.createWritable();
   try {
     await out.write(data);
@@ -113,11 +119,11 @@ async function signature(text) {
 async function readIndex(root) {
   try {
     const j = JSON.parse(await (await (await root.getFileHandle(INDEX)).getFile()).text());
-    if (j?.app === 'Crescent' && j.files) return { files: j.files, dirs: j.dirs || [], moves: j.moves || [] };
+    if (j?.app === 'Crescent' && j.files) return { files: j.files, dirs: j.dirs || [], moves: j.moves || [], plan: j.plan || [] };
   } catch (err) {
     if (err.name !== 'NotFoundError' && !(err instanceof SyntaxError)) throw err;
   }
-  return { files: {}, dirs: [], moves: [] };
+  return { files: {}, dirs: [], moves: [], plan: [] };
 }
 
 /* ---------- Ce qui doit être dans le dossier ---------- */
@@ -183,7 +189,8 @@ async function wantedFiles() {
 }
 
 // Garde le nom déjà attribué s'il convient encore, sinon en cherche un libre.
-async function pickPath(root, w, current, taken) {
+// planned : chemins qu'un passage interrompu allait écrire, donc à nous.
+async function pickPath(root, w, current, taken, planned) {
   if (current) {
     const [dirs, name] = split(current);
     const stem = name.slice(0, -w.ext.length);
@@ -192,7 +199,8 @@ async function pickPath(root, w, current, taken) {
   }
   for (let i = 1; ; i++) {
     const path = `${w.dir && `${w.dir}/`}${w.base}${i > 1 ? ` (${i})` : ''}${w.ext}`;
-    if (!taken.has(path.toLowerCase()) && !(await exists(root, path))) return path;
+    if (taken.has(path.toLowerCase())) continue;
+    if (planned.has(path) || !(await exists(root, path))) return path;
   }
 }
 
@@ -211,18 +219,45 @@ async function hasEntry(dir, name) {
   return false;
 }
 
+async function sameContent(a, b) {
+  if (a.size !== b.size) return false;
+  const STEP = 8 * 1024 * 1024;
+  for (let i = 0; i < a.size; i += STEP) {
+    const [x, y] = await Promise.all([a, b].map(async (f) => new Uint8Array(await f.slice(i, i + STEP).arrayBuffer())));
+    if (x.length !== y.length || x.some((v, k) => v !== y[k])) return false;
+  }
+  return true;
+}
+
+// Ce qu'un déplacement interrompu a pu laisser sous ce nom : 'copy' (copie
+// complète), 'empty' (fichier vide, pas encore rempli) ou null.
+async function leftByUs(dst, name, file) {
+  try {
+    const there = await (await dst.getFileHandle(name)).getFile();
+    if (file.size && !there.size) return 'empty';
+    return (await sameContent(there, file)) ? 'copy' : null;
+  } catch (err) {
+    if (err.name === 'NotFoundError' || err.name === 'TypeMismatchError') return null;
+    throw err;
+  }
+}
+
 // Déplace un fichier sans jamais en remplacer un autre. L'original n'est effacé
 // qu'une fois la copie complète ; s'il ne peut pas l'être, la copie est retirée.
 async function moveFile(src, handle, dst) {
   const dot = handle.name.lastIndexOf('.');
   const [stem, ext] = dot > 0 ? [handle.name.slice(0, dot), handle.name.slice(dot)] : [handle.name, ''];
   let name = handle.name;
-  for (let i = 2; await hasEntry(dst, name); i++) name = `${stem} (${i})${ext}`;
+  if (name.endsWith(DRAFT)) { await src.removeEntry(name); return; } // jamais un document : une écriture interrompue
   const file = await handle.getFile();
+  const before = await leftByUs(dst, name, file);
+  if (before === 'copy') { await src.removeEntry(handle.name); return; }
+  if (!before) for (let i = 2; await hasEntry(dst, name); i++) name = `${stem} (${i})${ext}`;
+  await dropDraft(dst, name);
   try {
     const copy = await dst.getFileHandle(name, { create: true });
     await file.stream().pipeTo(await copy.createWritable());
-    if ((await copy.getFile()).size !== file.size) throw new Error('copie incomplète');
+    if (!(await sameContent(await copy.getFile(), file))) throw new Error('copie incomplète');
     const now = await handle.getFile();
     if (now.size !== file.size || now.lastModified !== file.lastModified) throw new Error('modifié pendant la copie');
     await src.removeEntry(handle.name);
@@ -233,8 +268,19 @@ async function moveFile(src, handle, dst) {
   }
 }
 
+async function dropEmpty(parent, name, path, stuck) {
+  try {
+    await parent.removeEntry(name);
+  } catch (err) {
+    if (err.name === 'NotAllowedError') throw err;
+    if (err.name !== 'NotFoundError') stuck.push(path);
+  }
+}
+
 // Déplace ce qui reste d'un ancien dossier de projet. Renvoie les noms restés sur place.
-async function moveLeftovers(src, openDst, path, ours, made) {
+// stuck reçoit les dossiers que le navigateur dit encore remplis alors qu'il n'y
+// montre plus rien : il cache certains fichiers, comme les raccourcis Windows.
+async function moveLeftovers(src, openDst, path, ours, made, stuck) {
   const left = [];
   const entries = [];
   for await (const e of src.values()) entries.push(e);
@@ -248,9 +294,9 @@ async function moveLeftovers(src, openDst, path, ours, made) {
       }
       const openSub = async () => (await openDst()).getDirectoryHandle(e.name, { create: true });
       if (!made.has(p)) await openSub(); // un dossier créé par toi suit, même vide
-      const rest = await moveLeftovers(e, openSub, p, ours, made);
+      const rest = await moveLeftovers(e, openSub, p, ours, made, stuck);
       left.push(...rest);
-      if (!rest.length) await src.removeEntry(e.name);
+      if (!rest.length) await dropEmpty(src, e.name, p, stuck);
     } catch (err) {
       if (err.name === 'NotAllowedError') throw err;
       console.warn('Déplacement', p, err);
@@ -347,14 +393,16 @@ async function clearOld(dir, name, known) {
 
 async function writeAll(dir, force) {
   const { root, old } = await locate(dir);
-  const { files: index, dirs: oldDirs, moves } = await readIndex(root);
+  const { files: index, dirs: oldDirs, moves, plan: oldPlan } = await readIndex(root);
   const present = await presentFiles(root, index);
   const made = new Set(oldDirs); // dossiers créés par Crescent
   const taken = new Set(Object.values(index).map((f) => f.path.toLowerCase()));
   const failed = [];
+  const stuck = [];
+  let plan = oldPlan;
   let written = 0;
   let touched = false;
-  const saveIndex = () => writeFile(root, INDEX, JSON.stringify({ app: 'Crescent', files: index, dirs: [...made], moves }, null, 1));
+  const saveIndex = () => writeFile(root, INDEX, JSON.stringify({ app: 'Crescent', files: index, dirs: [...made], moves, plan }, null, 1));
   const attempt = async (path, fn) => {
     try {
       await fn();
@@ -391,14 +439,23 @@ async function writeAll(dir, force) {
         touched = true;
       }
     }
+    // On choisit d'abord tous les noms et on les note : après un arrêt brutal, le
+    // passage suivant reconnaît ainsi ses propres fichiers.
+    const planned = new Set(oldPlan);
+    const jobs = [];
     for (const w of wanted) {
       const cur = index[w.key];
       const sig = await signature(w.content);
-      const path = await pickPath(root, w, cur?.path, taken);
+      const path = await pickPath(root, w, cur?.path, taken, planned);
       if (!force && cur?.sig === sig && cur.path === path && present.has(path)) continue;
+      taken.add(path.toLowerCase());
+      jobs.push({ w, cur, sig, path });
+    }
+    plan = [...new Set([...oldPlan, ...jobs.filter((j) => j.cur?.path !== j.path).map((j) => j.path)])];
+    if (plan.length) { touched = true; await saveIndex(); }
+    for (const { w, cur, sig, path } of jobs) {
       const ok = await attempt(path, async () => writeFile(root, path, await w.data()));
       if (!ok) continue;
-      taken.add(path.toLowerCase());
       written += 1;
       touched = true;
       index[w.key] = { path, sig };
@@ -406,6 +463,15 @@ async function writeAll(dir, force) {
         index[`old:${cur.path}`] = { path: cur.path, sig: '' };
       }
     }
+    const have = new Set(Object.values(index).map((f) => f.path));
+    // Prévus par un passage interrompu, mais devenus inutiles depuis.
+    for (const x of oldPlan) {
+      if (have.has(x) || jobs.some((j) => j.path === x)) continue;
+      touched = true;
+      await attempt(x, () => removeFile(root, x));
+      await removeFile(root, x + DRAFT).catch(() => {});
+    }
+    plan = plan.filter((x) => !have.has(x) && jobs.some((j) => j.path === x));
     // Anciennes copies qui étaient ouvertes ailleurs au moment du changement de nom.
     for (const [k, f] of Object.entries(index)) {
       if (!k.startsWith('old:') || failed.includes(split(f.path)[1])) continue;
@@ -423,14 +489,15 @@ async function writeAll(dir, force) {
         if (to && !current.has(m.from.toLowerCase())) {
           try {
             const src = await openDir(root, m.from.split('/'));
-            left = await moveLeftovers(src, () => openDir(root, to.split('/'), true), m.from, ours, made);
-            if (!left.length) await removeFile(root, m.from);
+            left = await moveLeftovers(src, () => openDir(root, to.split('/'), true), m.from, ours, made, stuck);
+            const [up, name] = split(m.from);
+            if (!left.length) await dropEmpty(await openDir(root, up), name, m.from, stuck);
           } catch (err) {
             if (err.name !== 'NotFoundError') throw err; // déjà parti
           }
         }
         failed.push(...left);
-        if (!left.length) moves.splice(moves.indexOf(m), 1);
+        if (!left.length && !stuck.some((x) => x === m.from || x.startsWith(`${m.from}/`))) moves.splice(moves.indexOf(m), 1);
       }
     }
     // Dossiers devenus inutiles, du plus profond au moins profond. Le navigateur
@@ -453,7 +520,7 @@ async function writeAll(dir, force) {
     const keep = new Set(wanted.map((w) => w.key));
     for (const name of old) await clearOld(dir, name, (k) => keep.has(k) || canDrop(k) || k.startsWith('old:'));
   }
-  return { written, failed };
+  return { written, failed, stuck };
 }
 
 let running = false;
@@ -477,6 +544,10 @@ export async function archiveNow({ force = false } = {}) {
       setState('warn', `Pas encore à jour : ${res.failed.slice(0, 3).join(', ')}${res.failed.length > 3 ? '…' : ''}. Ferme ce fichier s’il est ouvert ; je réessaie tout seul.`);
       schedule(60000);
       return false;
+    }
+    if (res.stuck.length) {
+      setState('warn', `Dossier à jour à ${time}, mais « ${res.stuck[0]} » n’a pas pu être retiré. Il est ouvert ailleurs, ou contient un élément que le navigateur ne sait pas déplacer, comme un raccourci ou un fichier caché : déplace-le toi-même.`);
+      return true;
     }
     setState('ok', `Dossier à jour à ${time}`);
     return true;

@@ -1,0 +1,30 @@
+name: Essai Windows
+on:
+  push:
+    branches: [claude/project-thread-3pbxhv]
+permissions:
+  contents: read
+jobs:
+  essai:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        canal: [chrome, msedge]
+        version: [nouvelle, v1.3.12]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        if: matrix.version == 'v1.3.12'
+        with:
+          ref: 139aaac2989a80c569c01a7bd15e72a998d955e7
+          path: ancienne
+      - run: npm install --no-save --prefix essais playwright-core@1.56.1
+        env: { PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: 1 }
+      - shell: bash
+        env:
+          CANAL: ${{ matrix.canal }}
+        run: |
+          sed -i "s/require('playwright')/require('playwright-core')/" essais/deplacement.cjs
+          node essais/deplacement.cjs ${{ matrix.version == 'v1.3.12' && 'ancienne' || '.' }}
