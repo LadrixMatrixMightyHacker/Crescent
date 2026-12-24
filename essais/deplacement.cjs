@@ -16,9 +16,9 @@ async function open(first) {
     const o = 'http://localhost:8140,*'; const t = String((Date.now() + 11644473600000) * 1000); fs.mkdirSync(path.join(profile, 'Default'), { recursive: true });
     fs.writeFileSync(path.join(profile, 'Default', 'Preferences'), JSON.stringify({ profile: { content_settings: { exceptions: { file_system_access_chooser_data: { [o]: { last_modified: t, setting: { 'chosen-objects': [{ path: D, 'display-name': '9 - Projets', 'is-directory': true, readable: true, writable: true }] } } }, file_system_access_extended_permission: { [o]: { last_modified: t, setting: 1 } } } } } }));
   }
-  ctx = await chromium.launchPersistentContext(profile, { headless: true, channel: process.env.CANAL || 'chromium', serviceWorkers: 'block', viewport: { width: 1200, height: 900 } });
+  ctx = await chromium.launchPersistentContext(profile, { headless: !WIN, channel: process.env.CANAL || 'chromium', serviceWorkers: 'block', viewport: { width: 1200, height: 900 } });
   page = ctx.pages()[0]; page.on('console', (m) => { if (m.type() === 'warning' || m.type() === 'error') console.log('   [app]', m.text().slice(0, 200)); });
-  await page.addInitScript(() => { window.showDirectoryPicker = async () => window.vrai; });
+  await page.addInitScript(() => { window.showDirectoryPicker = async () => { await window.vrai.requestPermission({ mode: 'readwrite' }); return window.vrai; }; });
   await page.goto('http://localhost:8140/#/settings'); await sleep(500);
   if (!first) return;
   await page.evaluate(() => { for (const t of ['dragenter', 'dragover']) document.addEventListener(t, (e) => e.preventDefault()); document.addEventListener('drop', (e) => { e.preventDefault(); e.stopPropagation(); console.warn('lâcher', e.dataTransfer.items.length); e.dataTransfer.items[0].getAsFileSystemHandle().then((h) => { console.warn('poignée', String(h)); window.vrai = h; }, (x) => console.error('drop', x)); }); });
@@ -26,8 +26,10 @@ async function open(first) {
   for (const type of ['dragEnter', 'dragOver', 'drop']) await cdp.send('Input.dispatchDragEvent', { type, x: 600, y: 400, data: { items: [], files: [D], dragOperationsMask: 1 } });
   await page.waitForFunction(() => window.vrai, null, { timeout: 5000 });
 }
-const allow = async () => { const b = page.getByRole('button', { name: 'Autoriser à nouveau' }); await sleep(300); if (await b.count()) { console.log('   nouvelle autorisation demandée'); await b.click(); await sleep(800); } };
-const go = () => page.evaluate(async () => { const a = await import('/js/archive.js'); for (let i = 0; i < 100; i++) { const r = await a.archiveNow(); if (r || (await a.summary()).level) return [r, (await a.summary()).text, document.querySelector('.sync-state:not(:empty)')?.textContent]; await new Promise((x) => setTimeout(x, 200)); } });
+// Clique pour de vrai dans la bulle d'autorisation de Chrome ou Edge.
+const bubble = () => { if (WIN) console.log('   bulle :', execSync(`powershell -NoProfile -File "${path.join(__dirname, 'ui.ps1')}"`, { encoding: 'utf8' }).split(/\r?\n/).filter((x) => /CLIC|FENETRE/.test(x)).join(' ')); };
+const allow = async () => { const b = page.getByRole('button', { name: 'Autoriser à nouveau' }); await sleep(300); if (await b.count()) { console.log('   nouvelle autorisation demandée'); await b.click(); await sleep(800); bubble(); await sleep(300); } };
+const go = () => page.evaluate(async () => { const a = await import('/js/archive.js'); for (let i = 0; i < 150; i++) { const r = await a.archiveNow(); const t = document.querySelector('.sync-state:not(:empty)')?.textContent || ''; if (r || ((await a.summary()).level && !/pause/.test(t))) return [r, (await a.summary()).text, document.querySelector('.sync-state:not(:empty)')?.textContent]; await new Promise((x) => setTimeout(x, 200)); } });
 const up = (n) => page.evaluate(async (n) => { const s = await import('/js/store.js'); const p = (await s.listProjects()).find((x) => x.name === n); await s.promoteProject(p.id); }, n);
 const dirOf = (n) => fs.readdirSync(path.join(D, 'Projets')).filter((x) => x.endsWith(` - ${n}`));
 const perso = new Map(); // empreinte -> nom
@@ -43,7 +45,7 @@ const kill = () => { try { execSync(WIN ? `taskkill /F /T /IM ${process.env.CANA
 (async () => {
   console.log(os.version?.(), os.release()); await open(true);
   await page.evaluate(async () => { const s = await import('/js/store.js'); const B = s.newBlock; for (const n of ['Été à la mer', 'Cuisine']) { const q = await s.createProject({ name: n, state: 'encours', categories: [{ id: 'c', name: 'Devis & plans' }] }); await s.createNote({ title: `Plan ${n}`, projectId: q.id, role: 'main', blocks: [B('text', { text: 'x' })] }); await s.createNote({ title: `Artisan ${n}`, projectId: q.id, categoryId: 'c', blocks: [B('text', { text: n })] }); await s.createTask({ title: 't', projectId: q.id, due: '2027-01-05' }); await new Promise((r) => setTimeout(r, 5)); } });
-  await page.getByRole('button', { name: 'Choisir le dossier…' }).click(); await sleep(2500); console.log(await go()); console.log(rel(walk(D)).join('\n'));
+  await page.getByRole('button', { name: 'Choisir le dossier…' }).click(); await sleep(1000); bubble(); await sleep(2500); console.log(await go()); console.log(rel(walk(D)).join('\n'));
   const E = `1 - Cuisine`; const F = `2 - Été à la mer`; ok('création', fs.existsSync(path.join(D, 'Projets', E, 'Cuisine.xlsx')) && fs.existsSync(path.join(D, 'Projets', F)));
   // 1. documents personnels variés, puis échange des rangs
   put(`${E}/facture.docx`, 'facture'); put(`${E}/Devis & plans/plombier.pdf`, 'pdf'); put(`${E}/Sous dossier/encore/été à Noël – œuvre.xlsx`, 'accents'); put(`${E}/vide.txt`, ''); put(`${E}/video.mp4`, crypto.randomBytes(30e6)); put(`${E}/${'n'.repeat(120)}.docx`, 'long'); put(`${E}/programme.exe`, 'MZfaux'); put(`${E}/script.bat`, 'rem x'); put(`${E}/sans extension`, 'se'); put(`${E}/.cache`, 'point'); put(`${F}/facture.docx`, 'autre facture'); put(`${F}/photo.jpg`, 'jpg'); fs.mkdirSync(path.join(D, 'Projets', E, 'Dossier vide'));
