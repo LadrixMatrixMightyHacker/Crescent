@@ -696,10 +696,6 @@ a.card:hover { border-color: var(--line-2); background: #121214; }
 .lg.done { background: #8f96a3c0; border-color: transparent; opacity: 0.6; }
 .lg.ms { width: 10px; height: 10px; transform: rotate(45deg); background: #8f96a3; border: 0; }
 .lg.today { width: 2px; height: 14px; background: var(--today); border: 0; border-radius: 0; }
-.undated { margin-top: 16px; padding: 14px 18px; }
-.undated summary { cursor: pointer; color: var(--muted); }
-.undated-list { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
-.undated-item { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--line); font-size: 14px; }
 
 @media (max-width: 899px) {
   .gantt-page { --glabel-w: 132px; }
@@ -858,7 +854,7 @@ body[data-view='gantt']:is(.gantt-full, .gantt-land) .gantt-head .header-actions
 body[data-view='gantt']:is(.gantt-full, .gantt-land) .gantt-head .btn.gantt-full-btn { height: 34px; padding: 0 12px; }
 body[data-view='gantt'].gantt-land:not(.gantt-full) .gantt-full-btn { display: none; }
 body[data-view='gantt']:is(.gantt-full, .gantt-land) .gantt-scroll { flex: 1; max-height: none; margin: 0; border: 1px solid var(--line); border-radius: 10px; }
-body[data-view='gantt']:is(.gantt-full, .gantt-land) :is(.gantt-legend, .undated) { display: none; }
+body[data-view='gantt']:is(.gantt-full, .gantt-land) .gantt-legend { display: none; }
 /* Rotation bloquée ou pas prise en charge : on tourne l'affichage d'un quart de tour. */
 body[data-view='gantt'].gantt-full.gantt-rot .gantt-page {
   inset: auto; top: 0; left: 100vw; width: 100vh; height: 100vw; width: 100dvh;

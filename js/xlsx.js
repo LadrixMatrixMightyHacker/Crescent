@@ -203,6 +203,7 @@ function ganttSheet(title, subtitle, groups, general) {
     const label = groupOf(slots[i]);
     let j = i;
     while (j < slots.length && groupOf(slots[j]) === label) { months.push({ v: j === i ? label : null, s: { ...HEAD, align: 'left' } }); j += 1; }
+    if (mode !== 'month' && j - i < 3) months[months.length - (j - i)].v = null; // pas la place d'écrire le mois
     if (j - i > 1) merges.push(`${colName(first + i)}3:${colName(first + j - 1)}3`);
     i = j;
   }
