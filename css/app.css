@@ -1004,7 +1004,11 @@ button.state-chip { cursor: pointer; }
 }
 
 /* Onglet Tâches : à faire, en cours, en retard ; tâches d'un projet dans Projets */
-.all-board .next-project { margin-top: 12px; }
+.proj-head { display: flex; align-items: center; gap: 9px; min-height: 30px; padding: 0 4px; font-size: 14px; font-weight: 600; color: var(--text); text-decoration: none; }
+.proj-head span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.proj-head:not(:first-child) { margin-top: 12px; }
+.proj-head.plain { color: var(--muted); }
+a.proj-head:hover span:last-child { text-decoration: underline; text-underline-offset: 3px; }
 .col-late .col-head h2 { color: var(--late); }
 .quick-date select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; font-size: 16px; }
 .quick-project-name { max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
@@ -1013,3 +1017,16 @@ button.state-chip { cursor: pointer; }
 .project-tasks-head h1 { overflow-wrap: anywhere; }
 @media (max-width: 899px) { .project-tasks-head h1 { font-size: 22px; } }
 .gbar.milestone.auto { cursor: pointer; }
+
+/* Vue par jalon allégée : la ligne d'ajout s'ouvre avec le « + » du jalon */
+.ms-list .quick:not(.open) { display: none; }
+.ms-add { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 8px; color: var(--muted); }
+.ms-add:hover { background: var(--panel-2); color: var(--text); }
+.ms-add .icon, .ms-add svg { width: 18px; height: 18px; }
+@media (max-width: 899px) {
+  .ms-add { width: 44px; height: 44px; margin-right: -8px; }
+  /* Les dates du jalon passent sous son titre, qui garde toute la largeur. */
+  .ms-list-head .ms-group-head { flex-wrap: wrap; row-gap: 2px; padding: 6px 0; }
+  .ms-list-head .ms-name { flex: 1 1 60%; }
+  .ms-list-head .ms-date-chip { order: 1; flex: 1 0 100%; padding-left: 19px; }
+}
