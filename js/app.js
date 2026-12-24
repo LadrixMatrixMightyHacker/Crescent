@@ -10,7 +10,7 @@ import * as archive from './archive.js';
 import { renderBoard, renderAllTasks, taskSheet, progressBar, isEntering } from './tasks.js';
 import { renderGantt, exitGanttFull } from './gantt.js';
 
-export const APP_VERSION = '1.3.10';
+export const APP_VERSION = '1.3.11';
 
 const NAV = [
   { name: 'notes', label: 'Notes', icon: 'notes' },
@@ -966,7 +966,7 @@ function projectProgress(project, tasks) {
 // Onglet Tâches : tout ce qui reste à faire, tous projets confondus.
 async function renderTasks() {
   await renderAllTasks(main, {
-    header: (onNew) => pageHeader('Tâches', 'Ce qui reste à faire, tous projets confondus', [
+    header: (onNew) => pageHeader('Tâches', '', [
       h('a', { class: 'icon-btn narrow-only', href: '#/settings', 'aria-label': 'Réglages' }, icon('gear')),
       h('button', { class: 'btn btn-primary wide-only', onclick: onNew }, icon('plus'), 'Nouvelle tâche'),
     ]),
