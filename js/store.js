@@ -363,6 +363,13 @@ export function sortMilestones(list) {
     || (a.title || '').localeCompare(b.title || ''));
 }
 
+// Un jalon marqué « Fait » n'est vraiment atteint que si toutes ses tâches le
+// sont : des tâches ajoutées ensuite sous ce jalon le rouvrent à l'affichage.
+export function milestoneReached(milestone, tasks) {
+  return milestone.status === 'done'
+    && !tasks.some((t) => !t.milestone && t.milestoneId === milestone.id && t.status !== 'done');
+}
+
 // Une fois : relie les cases à cocher déjà présentes à leur jalon.
 export async function linkExistingMilestones() {
   if (await db.get('meta', 'msLinked')) return;
