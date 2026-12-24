@@ -89,6 +89,50 @@ export async function copyNote(note) {
   toast('Note copiée : tu peux la coller où tu veux');
 }
 
+/* ---------- Copier un passage ---------- */
+
+// Un passage est une liste de morceaux de blocs { type, text, num, … }.
+const escapeHTML = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+export function piecesToText(pieces) {
+  const out = [];
+  for (const p of pieces) {
+    if (p.type === 'image') out.push(`[Photo : ${p.name || 'photo'}]`);
+    else if (p.type === 'file') out.push(`[Fichier : ${p.name}]`);
+    else if (p.openStart || p.type === 'text') out.push(p.text);
+    else if (p.type === 'check') out.push(`${p.checked ? '☑' : '☐'} ${p.text}`);
+    else {
+      if (out.length && out[out.length - 1]) out.push('');
+      out.push(`${p.num} ${p.text}`);
+    }
+  }
+  return out.join('\n');
+}
+
+// Version mise en forme (Word, mail…). Les blocs d'origine voyagent avec, pour
+// retrouver titres, cases et photos en collant dans une autre note.
+export function piecesToHTML(pieces) {
+  const body = pieces.map((p) => {
+    if (p.type === 'image' || p.type === 'file' || p.type === 'check') return `<p>${escapeHTML(piecesToText([p]))}</p>`;
+    const text = escapeHTML(p.text).replace(/\n/g, '<br>');
+    if (p.type === 'text' || p.openStart) return `<p>${p.italic ? `<i>${text}</i>` : text}</p>`;
+    return `<${p.type}>${p.num} ${text}</${p.type}>`;
+  }).join('');
+  return `<div data-crescent="${encodeURIComponent(JSON.stringify(pieces))}">${body}</div>`;
+}
+
+export function piecesFromHTML(html) {
+  const m = /data-crescent="([^"]+)"/.exec(html || '');
+  if (!m) return null;
+  try {
+    const list = JSON.parse(decodeURIComponent(m[1]));
+    const ok = list.filter((p) => p && (store.TEXTUAL.includes(p.type) ? typeof p.text === 'string' : ['image', 'file'].includes(p.type) && typeof p.fileId === 'string'));
+    return ok.length ? ok : null;
+  } catch {
+    return null;
+  }
+}
+
 /* ---------- Coller : texte → blocs ---------- */
 
 const RE_CHECK_MD = /^\s*(?:[-*+]\s+)?\[( |x|X)\]\s?(.*)$/;
