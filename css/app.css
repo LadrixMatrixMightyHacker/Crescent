@@ -1007,16 +1007,21 @@ button.state-chip { cursor: pointer; }
   body[data-view='tasks']:has(.quick.open) .fab { display: none; }
 }
 
-/* Onglet Tâches : tout, rangé par projet ; tâches d'un projet dans Projets */
-.all-summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; max-width: 980px; margin: 0 0 12px; }
-.late-count { color: var(--late); }
-a.ms-group-head { text-decoration: none; }
-a.ms-group-head:hover .ms-name { text-decoration: underline; text-underline-offset: 3px; }
-.ms-chip { max-width: 220px; }
-.ms-chip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.done-toggle { width: 100%; min-height: 38px; padding: 0 4px 0 36px; text-align: left; font-size: 13px; color: var(--muted); border-top: 1px solid var(--line); }
-.done-toggle:hover { color: var(--text); }
+/* Onglet Tâches : par statut, puis par projet et jalon ; tâches d'un projet dans Projets */
+a.proj-group-head { text-decoration: none; }
+a.proj-group-head:hover .ms-name { text-decoration: underline; text-underline-offset: 3px; }
+.proj-group { display: flex; flex-direction: column; gap: 10px; }
+.proj-group + .proj-group { margin-top: 6px; padding-top: 14px; border-top: 1px solid var(--line-2); }
+.proj-group-head { display: flex; align-items: center; gap: 9px; min-height: 32px; padding: 0 4px; font-size: 15px; font-weight: 600; color: var(--text); }
+.proj-group-head .ms-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.proj-group-head.plain { color: var(--muted); }
+.proj-group-head .count { color: var(--faint); font-size: 13px; font-weight: 500; }
+.proj-group .ms-group-head:not(:first-child) { margin-top: 0; }
+.tasks-page .quick:not(:last-child) { margin-bottom: 14px; }
+.tasks-page .quick:not(:last-child) .quick-add { margin-top: 0; }
+.quick-date select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; font-size: 16px; }
+.quick-project-name { max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
 .project-tasks-head .page-title { min-width: 0; }
 .project-tasks-head .page-title > div { min-width: 0; }
 .project-tasks-head h1 { overflow-wrap: anywhere; }
-@media (max-width: 899px) { .done-toggle { min-height: 44px; } .project-tasks-head h1 { font-size: 22px; } }
+@media (max-width: 899px) { .project-tasks-head h1 { font-size: 22px; } }
