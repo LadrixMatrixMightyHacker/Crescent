@@ -1,5 +1,5 @@
 // Tâches façon Planner : colonnes À faire / En cours / Fait, dates, projets.
-import { h, icon, toast, confirmSheet } from './util.js';
+import { h, icon, toast, confirmSheet, closeOutside } from './util.js';
 import * as store from './store.js';
 import { projectIconSVG } from './projicons.js';
 
@@ -221,7 +221,7 @@ export function taskSheet(task = null, defaults = {}) {
       close(true);
     };
 
-    const overlay = h('div', { class: 'overlay', onclick: (e) => { if (e.target === overlay) close(false); } },
+    const overlay = h('div', { class: 'overlay' },
       h('form', { class: 'sheet wide task-sheet', role: 'dialog', 'aria-modal': 'true', onsubmit: submit },
         h('h2', {}, isNew ? 'Nouvelle tâche' : 'Tâche'),
         title,
@@ -244,6 +244,7 @@ export function taskSheet(task = null, defaults = {}) {
         ),
       ),
     );
+    closeOutside(overlay, () => close(false));
     document.body.append(overlay);
     paintCats();
     paintMs();
@@ -472,6 +473,9 @@ const drafts = new Map(); // saisies en cours, pour qu'un redessin ne les efface
 let pressing = false; // bouton de souris ou doigt appuyé
 document.addEventListener('pointerdown', () => { pressing = true; }, true);
 for (const type of ['pointerup', 'pointercancel', 'dragend']) document.addEventListener(type, () => { pressing = false; }, true);
+
+// Vrai pendant une saisie ou un glisser : redessiner fermerait le calendrier ou le clavier du téléphone.
+export const isEntering = () => pressing || !!document.activeElement?.closest('.quick') || !!document.querySelector('.task-card.dragging');
 
 // projects : propose aussi le choix du projet (onglet Tâches).
 function quickAdd(key, { label, withDoing, projects, onAdd }) {

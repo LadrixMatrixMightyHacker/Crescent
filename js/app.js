@@ -7,10 +7,10 @@ import { createEditor } from './editor.js';
 import { PROJECT_ICONS, projectIconSVG } from './projicons.js';
 import * as sync from './sync.js';
 import * as archive from './archive.js';
-import { renderBoard, renderAllTasks, taskSheet, progressBar } from './tasks.js';
+import { renderBoard, renderAllTasks, taskSheet, progressBar, isEntering } from './tasks.js';
 import { renderGantt, exitGanttFull } from './gantt.js';
 
-export const APP_VERSION = '1.3.7';
+export const APP_VERSION = '1.3.8';
 
 const NAV = [
   { name: 'notes', label: 'Notes', icon: 'notes' },
@@ -1152,11 +1152,16 @@ const onDataChange = debounce(async () => {
 }, 250);
 
 // Changement venu d'un autre appareil : on redessine aussi le tableau des tâches.
-sync.syncBus.addEventListener('pulled', () => {
+// Pendant l'ajout d'une tâche, on attend que la saisie soit finie.
+let redrawTimer = null;
+function redrawTasks() {
+  clearTimeout(redrawTimer);
+  if (view?.startsWith('tasks:') && isEntering()) { redrawTimer = setTimeout(redrawTasks, 300); return; }
   if (view === 'tasks:') renderTasks();
   else if (view?.startsWith('tasks:')) renderProjectTasks(parseHash().projectId);
   else if (view?.startsWith('gantt')) renderGanttView(parseHash().id);
-});
+}
+sync.syncBus.addEventListener('pulled', redrawTasks);
 store.bus.addEventListener('change', onDataChange);
 
 // Ligne d'état de la synchronisation (barre latérale).
