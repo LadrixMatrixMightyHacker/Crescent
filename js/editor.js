@@ -156,6 +156,8 @@ export function createEditor(note, { onBack, onDeleted, onChangeProject, onToPro
 
   function render() {
     normalize();
+    // « Atteint » n'a de sens que pour un jalon : un titre redevenu texte ne le garde pas.
+    for (const b of note.blocks) if (b.type !== 'h1') delete b.done;
     nums = numbering(note.blocks);
     blocksEl.replaceChildren(...note.blocks.map((b, i) => {
       const el = renderBlock(b, i);
@@ -697,6 +699,7 @@ export function createEditor(note, { onBack, onDeleted, onChangeProject, onToPro
       const next = b.type === 'check' ? store.newBlock('check', { checked: false }) : store.newBlock('text');
       next.text = b.text.slice(at.off);
       b.text = b.text.slice(0, at.off);
+      if (!b.text.trim()) delete b.done; // titre vidé : le prochain jalon écrit ici est à faire
       note.blocks.splice(at.i + 1, 0, next);
       render();
       focusBlock(next.id, 0);
