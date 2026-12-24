@@ -42,6 +42,13 @@ export function rangeLabel(start, due) {
   return start && due && start !== due ? `${dayLabel(start)} → ${dayLabel(due)}` : dayLabel(due || start);
 }
 
+// Version courte pour téléphone : la fin seule, sans l'année si elle tombe dans les 11 mois.
+export function shortLabel(start, due) {
+  const iso = due || start;
+  const near = Math.abs(parseISO(iso) - Date.now()) < 335 * 86400000;
+  return near ? dayLabel(iso).replace(/ \d{4}$/, '') : dayLabel(iso);
+}
+
 // État de l'échéance : 'late', 'today', 'soon' (≤ 3 jours) ou ''.
 export function dueState(task) {
   if (!task.due || task.status === 'done') return '';

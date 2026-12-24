@@ -3,7 +3,7 @@ import { h, icon, debounce, formatSize, fullDate, compressImage, toast, confirmS
 import * as store from './store.js';
 import * as lock from './lock.js';
 import { copyNote, exportNotes, FORMATS, hasStructure, textToBlocks, numbering, piecesToText, piecesToHTML, piecesFromHTML } from './export.js';
-import { rangeLabel } from './tasks.js';
+import { rangeLabel, shortLabel } from './tasks.js';
 
 const MAX_SYNC_SIZE = 50 * 1024 * 1024; // limite par fichier de l'offre gratuite de synchro
 
@@ -522,12 +522,9 @@ export function createEditor(note, { onBack, onDeleted, onChangeProject, onToPro
     const { start, due, open } = ms ? milestoneDates(b) : { start: b.start, due: b.due, open: !b.checked };
     const set = start || due;
     btn.classList.toggle('set', !!set);
-    let label = '';
-    if (set) {
-      label = rangeLabel(start, due);
-    }
+    const label = set ? [h('span', { class: 'date-full' }, rangeLabel(start, due)), h('span', { class: 'date-short' }, shortLabel(start, due))] : null;
     btn.classList.toggle('late', !!(open && due && due < store.todayISO()));
-    btn.replaceChildren(ms ? h('span', { class: 'ms-diamond' }, '◆') : icon('today'), ...(label ? [h('span', {}, label)] : ms ? [h('span', {}, 'Jalon')] : []));
+    btn.replaceChildren(ms ? h('span', { class: 'ms-diamond' }, '◆') : icon('today'), ...(label || (ms ? [h('span', {}, 'Jalon')] : [])));
   }
 
   function editDates(b, btn) {
