@@ -2,8 +2,8 @@
 // les notes en .txt et un classeur Excel par projet.
 //
 // Le dossier choisi/
-//   Tous les projets.xlsx      Gantt et tâches de tous les projets
-//   Notes/                     toutes les notes
+//   Notes/                     les notes sans projet
+//   Projets/Tous les projets.xlsx   Gantt et tâches de tous les projets
 //   Projets/<projet>/          l'Excel (Gantt et tâches) et la note principale
 //     <catégorie>/             les notes de cette catégorie
 //     Notes sans catégorie/
@@ -153,10 +153,9 @@ async function wantedFiles() {
     const text = noteToText(n);
     const base = fileBase(store.noteTitle(n), 'Note');
     const file = { ext: '.txt', content: text, data: async () => `\ufeff${text.replace(/\n/g, '\r\n')}` };
-    wanted.push({ ...file, key: `note:${n.id}`, dir: 'Notes', base });
     const dir = dirOf.get(n.projectId);
-    if (!dir) continue;
-    if (n.role === 'main') wanted.push({ ...file, key: `pnote:${n.id}`, dir, base: fileBase(`Note principale - ${base}`, 'Note principale') });
+    if (!dir) wanted.push({ ...file, key: `note:${n.id}`, dir: 'Notes', base });
+    else if (n.role === 'main') wanted.push({ ...file, key: `pnote:${n.id}`, dir, base: fileBase(`Note principale - ${base}`, 'Note principale') });
     else wanted.push({ ...file, key: `pnote:${n.id}`, dir: catDir.get(`${n.projectId}/${n.categoryId || ''}`) || catDir.get(`${n.projectId}/`), base });
   }
   const tasks = await store.listTasks();
@@ -172,7 +171,7 @@ async function wantedFiles() {
   if (projects.length || tasks.length) {
     const ranked = await store.listProjects();
     wanted.push({
-      key: 'all:', dir: '', base: 'Tous les projets', ext: '.xlsx',
+      key: 'all:', dir: 'Projets', base: 'Tous les projets', ext: '.xlsx',
       content: JSON.stringify([...ranked, null].map((p) => facts(p, tasks.filter((t) => (t.projectId || null) === (p?.id || null))))),
       data: () => generalWorkbook(ranked, tasks),
     });
@@ -450,7 +449,7 @@ export async function renderSettingsSection(el) {
   const rerender = () => (el.isConnected ? renderSettingsSection(el) : null);
   shown = rerender;
   const title = h('h2', {}, 'Dossier de tes projets sur ton PC');
-  const what = 'Toutes tes notes en .txt, un Excel général et un dossier par projet (Excel, note principale, un dossier par catégorie), remis à jour à chaque synchronisation tant que Crescent est ouvert sur ton PC.';
+  const what = 'Un dossier « Notes » pour tes notes sans projet, et un dossier « Projets » avec un Excel général et un dossier par projet (Excel, note principale, un dossier par catégorie), remis à jour à chaque synchronisation tant que Crescent est ouvert sur ton PC.';
   if (!supported()) {
     el.replaceChildren(title, h('p', { class: 'muted' }, onPhone()
       ? `${what} À activer depuis le PC : ce que tu écris ici y arrivera par la synchronisation.`
