@@ -1,7 +1,8 @@
 // Essai du déplacement sur un vrai disque. Usage : node essai.cjs <dossier de l'app>
 const { chromium } = require('playwright'); const fs = require('fs'); const path = require('path'); const os = require('os'); const http = require('http'); const crypto = require('crypto'); const { spawn, execSync } = require('child_process');
 const APP = path.resolve(process.argv[2]); const WIN = process.platform === 'win32'; const sleep = (t) => new Promise((r) => setTimeout(r, t));
-const T = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'crescent-')); const D = path.join(T, 'Mes documents été', '9 - Projets'); fs.mkdirSync(D, { recursive: true });
+const BASE = process.platform === 'win32' ? path.join(os.homedir(), 'Documents') : fs.realpathSync.native(os.tmpdir()); fs.mkdirSync(BASE, { recursive: true }); // Chrome refuse AppData
+const T = fs.mkdtempSync(path.join(BASE, 'crescent-')); const D = path.join(T, 'Mes documents été', '9 - Projets'); fs.mkdirSync(D, { recursive: true });
 const types = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.svg': 'image/svg+xml' };
 http.createServer((q, r) => { const f = path.join(APP, q.url.split('?')[0] === '/' ? 'index.html' : q.url.split('?')[0]); fs.readFile(f, (e, b) => { r.writeHead(e ? 404 : 200, { 'content-type': types[path.extname(f)] || 'application/octet-stream', 'cache-control': 'no-store' }); r.end(b); }); }).listen(8140);
 const results = []; const ok = (n, c, d = '') => { results.push([c, n]); console.log(`${c ? 'OK   ' : 'ECHEC'} ${n} ${d}`); };
