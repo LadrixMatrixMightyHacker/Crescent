@@ -963,11 +963,10 @@ function projectProgress(project, tasks) {
 
 /* ---------- Tâches ---------- */
 
-// Onglet Tâches : tout, par statut puis par projet.
+// Onglet Tâches : tout ce qui reste à faire, tous projets confondus.
 async function renderTasks() {
   await renderAllTasks(main, {
-    projectHref: (p) => projectTasksHref(p.id),
-    header: (onNew) => pageHeader('Tâches', 'À faire, en cours, faites : rangées par projet', [
+    header: (onNew) => pageHeader('Tâches', 'Ce qui reste à faire, tous projets confondus', [
       h('a', { class: 'icon-btn narrow-only', href: '#/settings', 'aria-label': 'Réglages' }, icon('gear')),
       h('button', { class: 'btn btn-primary wide-only', onclick: onNew }, icon('plus'), 'Nouvelle tâche'),
     ]),
