@@ -227,17 +227,17 @@ export async function renderGantt(container, { filter, onFilter, header }) {
       g.list = ordered;
     }
     const all = tasks.filter((t) => (t.projectId || '') === (g.project?.id || ''));
-    const pr = store.progress(all);
+    const pr = store.progress(all); // vide si le projet n'a que des jalons
     if (g.project) {
       const a = g.list.map((t) => rowSpan(t)[0]).sort()[0];
       const b = g.list.map((t) => rowSpan(t)[1]).sort().pop();
       const x = dayIndex(a, origin) * dayW;
       const w = (dayIndex(b, origin) - dayIndex(a, origin) + 1) * dayW;
-      const sum = h('div', { class: 'gbar summary', style: `left:${x}px;width:${w}px`, title: `${g.project.name} : ${pr.pct} %` }, h('span', { class: 'gfill', style: `width:${pr.pct}%` }));
+      const sum = h('div', { class: 'gbar summary', style: `left:${x}px;width:${w}px`, title: `${g.project.name}${pr ? ` : ${pr.pct} %` : ''}` }, h('span', { class: 'gfill', style: `width:${pr?.pct || 0}%` }));
       sum.style.setProperty('--pc', store.projectColor(g.project));
       rows.push(h('div', { class: 'grw group' },
         h('div', { class: 'glabel' }, chev(`p:${g.project.id}`),
-          h('a', { class: 'gopen', href: `#/gantt/${g.project.id}` }, rankTile(g.project), h('span', { class: 'gname' }, g.project.name), stateDot(g.project), h('span', { class: 'gpct' }, `${pr.pct} %`))),
+          h('a', { class: 'gopen', href: `#/gantt/${g.project.id}` }, rankTile(g.project), h('span', { class: 'gname' }, g.project.name), stateDot(g.project), pr ? h('span', { class: 'gpct' }, `${pr.pct} %`) : null)),
         h('div', { class: 'gtrack', style: `width:${width}px` }, sum),
       ));
     } else if (groups.length > 1 || filter === null) {
@@ -302,9 +302,10 @@ function taskRow(t, project, origin, dayW, width, refresh, { fold = null, ext = 
   const x0 = dayIndex(a, origin);
   const len = dayIndex(b, origin) - x0 + 1;
   const milestone = !!t.milestone;
+  const done = milestone ? store.milestoneReached(t, kids) : t.status === 'done';
   const late = t.status !== 'done' && t.due && t.due < store.todayISO();
   const bar = h('div', {
-    class: `gbar ${milestone ? 'milestone' : ''} s-${t.status} ${late ? 'late' : ''}`,
+    class: `gbar ${milestone ? 'milestone' : ''} s-${t.status === 'done' && !done ? 'todo' : t.status} ${late ? 'late' : ''}`,
     style: milestone ? `left:${(dayIndex(b, origin) + 0.5) * dayW}px` : `left:${x0 * dayW}px;width:${Math.max(len * dayW, 6)}px`,
     title: `${t.title}\n${a === b ? a : `${a} → ${b}`}`,
   },
@@ -314,7 +315,7 @@ function taskRow(t, project, origin, dayW, width, refresh, { fold = null, ext = 
   );
   if (project) bar.style.setProperty('--pc', store.projectColor(project));
   enableDrag(bar, t, dayW, refresh);
-  return h('div', { class: `grw task ${t.status === 'done' ? 'is-done' : ''} ${milestone ? 'is-ms' : t.milestoneId ? 'in-ms' : ''}` },
+  return h('div', { class: `grw task ${done ? 'is-done' : ''} ${milestone ? 'is-ms' : t.milestoneId ? 'in-ms' : ''}` },
     rowLabel(t, refresh, fold),
     h('div', { class: 'gtrack', style: `width:${width}px` }, bar, milestone ? h('span', { class: 'ms-label', style: `left:${(dayIndex(b, origin) + 1) * dayW + 8}px` }, t.title) : null),
   );
@@ -330,6 +331,7 @@ function rowLabel(t, refresh, fold) {
 // la dernière (avec l'avancement), et le losange à sa date s'il en a une.
 function milestoneRow(t, project, origin, dayW, width, refresh, fold, ext, kids) {
   const own = span(t);
+  const reached = store.milestoneReached(t, kids);
   const done = kids.filter((k) => k.status === 'done').length;
   const pct = kids.length ? Math.round((done / kids.length) * 100) : 0;
   const x = dayIndex(ext[0], origin) * dayW;
@@ -340,14 +342,14 @@ function milestoneRow(t, project, origin, dayW, width, refresh, fold, ext, kids)
   const parts = [sum];
   let labelX = (dayIndex(ext[1], origin) + 1) * dayW + 8;
   if (own) {
-    const d = h('div', { class: `gbar milestone s-${t.status} ${late ? 'late' : ''}`, style: `left:${(dayIndex(own[1], origin) + 0.5) * dayW}px`, title: `${t.title}\nÉchéance : ${own[1]}` });
+    const d = h('div', { class: `gbar milestone s-${t.status === 'done' && !reached ? 'todo' : t.status} ${late ? 'late' : ''}`, style: `left:${(dayIndex(own[1], origin) + 0.5) * dayW}px`, title: `${t.title}\nÉchéance : ${own[1]}` });
     enableDrag(d, t, dayW, refresh);
     parts.push(d);
     labelX = Math.max(labelX, (dayIndex(own[1], origin) + 1) * dayW + 8);
   }
   parts.push(h('span', { class: 'ms-label', style: `left:${labelX}px` }, `${t.title} · ${pct} %`));
   if (project) parts.forEach((el) => el.style?.setProperty('--pc', store.projectColor(project)));
-  return h('div', { class: `grw task is-ms has-sum ${t.status === 'done' ? 'is-done' : ''}` },
+  return h('div', { class: `grw task is-ms has-sum ${reached ? 'is-done' : ''}` },
     rowLabel(t, refresh, fold),
     h('div', { class: 'gtrack', style: `width:${width}px` }, ...parts));
 }
