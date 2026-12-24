@@ -966,7 +966,7 @@ function projectProgress(project, tasks) {
 // Onglet Tâches : tout ce qui reste à faire, tous projets confondus.
 async function renderTasks() {
   await renderAllTasks(main, {
-    header: (onNew) => pageHeader('Tâches', 'Ce qui reste à faire, tous projets confondus', [
+    header: (onNew) => pageHeader('Tâches', '', [
       h('a', { class: 'icon-btn narrow-only', href: '#/settings', 'aria-label': 'Réglages' }, icon('gear')),
       h('button', { class: 'btn btn-primary wide-only', onclick: onNew }, icon('plus'), 'Nouvelle tâche'),
     ]),
