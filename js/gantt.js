@@ -120,8 +120,7 @@ export async function renderGantt(container, { filter, onFilter, header }) {
     if (d?.auto) ext.set(m.id, [d.start, d.due]);
   }
   const rowSpan = (t) => ext.get(t.id) || span(t);
-  const dated = tasks.filter(rowSpan);
-  const undated = tasks.filter((t) => !rowSpan(t));
+  const dated = tasks.filter(rowSpan); // les tâches sans date restent dans Tâches
 
   // Replier / déplier (mémorisé sur l'appareil) : « p:<projet> » et « m:<jalon> ».
   const folded = new Set(JSON.parse(localStorage.getItem(FOLD_KEY) || '[]'));
@@ -282,13 +281,6 @@ export async function renderGantt(container, { filter, onFilter, header }) {
     h('span', {}, h('i', { class: 'lg today' }), 'Aujourd’hui'),
     window.matchMedia('(hover: hover)').matches ? h('span', {}, 'Glisse une barre pour la déplacer, tire ses bords pour changer les dates.') : null,
   ));
-  if (undated.length) {
-    page.append(h('details', { class: 'panel undated' },
-      h('summary', {}, `${undated.length} tâche${undated.length > 1 ? 's' : ''} sans date`),
-      h('div', { class: 'undated-list' }, ...undated.map((t) => h('button', { class: 'undated-item', onclick: async () => { if (await taskSheet(t)) refresh(); } },
-        t.projectId && projects.get(t.projectId) ? tile(projects.get(t.projectId), 'mini') : null, t.title))),
-    ));
-  }
   container.replaceChildren(page);
   // On place aujourd'hui vers la gauche de l'écran.
   requestAnimationFrame(() => {
