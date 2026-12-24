@@ -256,7 +256,7 @@ export async function renderBoard(container, { project, header }) {
   let mode = viewMode[filter] || (cats.length ? 'cat' : 'status');
   if (!modes.some(([k]) => k === mode)) mode = 'status';
   // Un jalon n'est barré que s'il est « Fait » et qu'il ne lui reste aucune tâche ouverte.
-  const reached = (m) => m.status === 'done' && !tasks.some((t) => !t.milestone && t.milestoneId === m.id && t.status !== 'done');
+  const reached = (m) => store.milestoneReached(m, tasks);
   const msOf = (t) => (msIds.has(t.milestoneId) ? t.milestoneId : null);
 
   const prog = store.progress(tasks);
