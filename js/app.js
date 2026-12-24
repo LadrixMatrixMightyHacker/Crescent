@@ -6,10 +6,11 @@ import * as lock from './lock.js';
 import { createEditor } from './editor.js';
 import { PROJECT_ICONS, projectIconSVG } from './projicons.js';
 import * as sync from './sync.js';
+import * as archive from './archive.js';
 import { renderBoard, taskSheet, progressBar } from './tasks.js';
 import { renderGantt, exitGanttFull } from './gantt.js';
 
-export const APP_VERSION = '1.0.1';
+export const APP_VERSION = '1.1.0';
 
 const NAV = [
   { name: 'notes', label: 'Notes', icon: 'notes' },
@@ -958,6 +959,7 @@ async function renderSettings() {
   }
 
   const syncSection = h('section', { class: 'panel settings' });
+  const archiveSection = h('section', { class: 'panel settings' });
   main.replaceChildren(h('div', { class: 'page narrow' },
     pageHeader('Réglages', `Version ${APP_VERSION}`),
     syncSection,
@@ -995,7 +997,9 @@ async function renderSettings() {
       ),
       h('p', { class: 'muted small' }, 'La restauration ajoute ce qui manque et reprend les versions plus récentes. Elle n’écrase jamais une note plus récente que celle de la sauvegarde. Pour exporter seulement certaines notes, utilise la sélection dans la liste, le menu ⋯ d’une note ou celui d’un projet.'),
     ),
+    archiveSection,
   ));
+  archive.renderSettingsSection(archiveSection, () => { if (view === 'settings') renderSettings(); });
   sync.renderSettingsSection(syncSection, () => { if (view === 'settings') renderSettings(); });
 }
 
@@ -1113,3 +1117,4 @@ paintSync();
 route();
 store.linkExistingMilestones().catch((e) => console.warn(e));
 sync.start();
+archive.start();
