@@ -1018,13 +1018,9 @@ a.proj-head:hover span:last-child { text-decoration: underline; text-underline-o
 @media (max-width: 899px) { .project-tasks-head h1 { font-size: 22px; } }
 .gbar.milestone.auto { cursor: pointer; }
 
-/* Vue par jalon allégée : la ligne d'ajout s'ouvre avec le « + » du jalon */
-.ms-list .quick:not(.open) { display: none; }
-.ms-add { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 8px; color: var(--muted); }
-.ms-add:hover { background: var(--panel-2); color: var(--text); }
-.ms-add .icon, .ms-add svg { width: 18px; height: 18px; }
+.done-ms-link { width: 100%; min-height: 36px; margin-top: 10px; padding: 0 4px; text-align: left; font-size: 13px; color: var(--muted); }
+.done-ms-link:hover { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
 @media (max-width: 899px) {
-  .ms-add { width: 44px; height: 44px; margin-right: -8px; }
   /* Les dates du jalon passent sous son titre, qui garde toute la largeur. */
   .ms-list-head .ms-group-head { flex-wrap: wrap; row-gap: 2px; padding: 6px 0; }
   .ms-list-head .ms-name { flex: 1 1 60%; }
