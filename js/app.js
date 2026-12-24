@@ -960,6 +960,7 @@ async function renderSettings() {
 
   const syncSection = h('section', { class: 'panel settings' });
   const archiveSection = h('section', { class: 'panel settings' });
+  const claudeSection = h('section', { class: 'panel settings' });
   main.replaceChildren(h('div', { class: 'page narrow' },
     pageHeader('Réglages', `Version ${APP_VERSION}`),
     syncSection,
@@ -998,8 +999,10 @@ async function renderSettings() {
       h('p', { class: 'muted small' }, 'La restauration ajoute ce qui manque et reprend les versions plus récentes. Elle n’écrase jamais une note plus récente que celle de la sauvegarde. Pour exporter seulement certaines notes, utilise la sélection dans la liste, le menu ⋯ d’une note ou celui d’un projet.'),
     ),
     archiveSection,
+    claudeSection,
   ));
   archive.renderSettingsSection(archiveSection, () => { if (view === 'settings') renderSettings(); });
+  archive.renderClaudeSection(claudeSection, () => { if (view === 'settings') renderSettings(); });
   sync.renderSettingsSection(syncSection, () => { if (view === 'settings') renderSettings(); });
 }
 
