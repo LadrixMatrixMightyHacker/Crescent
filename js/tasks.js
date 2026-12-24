@@ -68,16 +68,25 @@ function taskCard(task, projects, { onChange, showProject = true, draggable = fa
   const done = task.status === 'done';
   const toggle = async (e) => {
     e.stopPropagation();
+    const before = task.status;
     task.status = done ? 'todo' : 'done';
     await store.saveTask(task);
-    if (task.status === 'done') toast('Tâche terminée');
+    if (task.status === 'done') {
+      toast('Tâche terminée', { duration: 5000, action: 'Annuler', onAction: async () => {
+        const t = await store.getTask(task.id);
+        if (!t) return;
+        t.status = before;
+        await store.saveTask(t);
+        onChange?.();
+      } });
+    }
     onChange?.();
   };
   const advance = async (e) => {
     e.stopPropagation();
     task.status = NEXT[task.status];
     await store.saveTask(task);
-    toast(`Déplacée dans « ${statusLabel(task.status)} »`);
+    toast(`Passée à « ${statusLabel(task.status)} »`);
     onChange?.();
   };
   const card = h('div', {
@@ -111,6 +120,16 @@ function taskCard(task, projects, { onChange, showProject = true, draggable = fa
   return card;
 }
 
+// Ajoute une tâche ; dans un projet, elle va aussi dans la note principale.
+async function addTask(fields) {
+  const { note } = await store.addTask(fields);
+  if (note === 'locked') toast('Tâche ajoutée, mais pas dans la note principale : elle est verrouillée.', { duration: 5000 });
+  if (note === 'none') toast('Tâche ajoutée. Ce projet n’a pas de note principale où l’écrire.', { duration: 5000 });
+}
+
+// Une case de la note principale peut avoir sa propre catégorie ; ailleurs, elle suit sa note.
+const catFromNote = (t) => !!t.noteId && !(t.mainNote && !t.milestone);
+
 /* ---------- Fenêtre d'édition ---------- */
 
 // Renvoie true si quelque chose a changé.
@@ -135,7 +154,7 @@ export function taskSheet(task = null, defaults = {}) {
     const milestone = h('input', { type: 'checkbox', checked: !!t.milestone, disabled: !!t.noteId });
     const fromHeading = !!(t.noteId && t.milestone);
     // Catégorie (si le projet en a) : celle de la note pour une tâche venue d'une note.
-    const category = h('select', { class: 'field', disabled: !!t.noteId });
+    const category = h('select', { class: 'field', disabled: catFromNote(t) });
     const paintCats = () => {
       const p = projects.find((x) => x.id === project.value);
       const cats = p?.categories || [];
@@ -188,9 +207,9 @@ export function taskSheet(task = null, defaults = {}) {
         return;
       }
       const fields = { title: title.value.trim(), projectId: project.value || null, status, start: start.value || null, due: due.value || null, notes: notes.value.trim(), milestone: milestone.checked, categoryId: (!catWrap.hidden && category.value) || null };
-      if (t.noteId) delete fields.categoryId;
+      if (catFromNote(t)) delete fields.categoryId;
       if (!lockedMs) fields.milestoneId = (!msWrap.hidden && parentMs.value) || null;
-      if (isNew) await store.createTask(fields);
+      if (isNew) await addTask(fields);
       else await store.saveTask(Object.assign(task, fields));
       close(true);
     };
@@ -210,7 +229,7 @@ export function taskSheet(task = null, defaults = {}) {
         h('div', { class: 'section-label' }, 'Projet'), project,
         catWrap,
         msWrap,
-        t.noteId ? h('p', { class: 'muted small linked-note' }, icon('notes'), fromHeading ? 'Titre de la note principale : jalon lié à la note. ' : 'Case à cocher d’une note : le titre, la case, les dates et la catégorie restent liés. ',
+        t.noteId ? h('p', { class: 'muted small linked-note' }, icon('notes'), fromHeading ? 'Titre de la note principale : jalon lié à la note. ' : 'Case à cocher d’une note : le titre, la case et les dates restent liés. ',
           h('a', { class: 'link', href: t.projectId ? `#/projects/${t.projectId}/${t.noteId}` : `#/notes/${t.noteId}`, onclick: () => close(false) }, 'Ouvrir la note')) : null,
         dateRow,
         autoRow,
@@ -329,7 +348,7 @@ export async function renderBoard(container, { project, header }) {
     const quick = quickAdd(`${modeKey}:${c.key}`, {
       label: `Ajouter une tâche dans ${c.label}`,
       withDoing: mode !== 'status',
-      onAdd: async (fields) => { await store.createTask({ ...fields, ...defaults, ...c.fields }); await refresh(); },
+      onAdd: async (fields) => { await addTask({ ...fields, ...defaults, ...c.fields }); await refresh(); },
     });
     const open = inCol.filter((t) => t.status !== 'done').length;
     const foldKey = c.ms ? c.key : `none:${filter}`;
@@ -349,7 +368,7 @@ export async function renderBoard(container, { project, header }) {
       col.classList.remove('over');
       const t = await store.getTask(e.dataTransfer.getData('text/plain'));
       if (!t || c.has(t)) return;
-      if (mode === 'cat' && t.noteId) {
+      if (mode === 'cat' && catFromNote(t)) {
         toast('Cette tâche vient d’une note : elle suit la catégorie de sa note (menu ⋯ de la note > Catégorie).', { duration: 5000 });
         return;
       }
@@ -374,70 +393,67 @@ export async function renderBoard(container, { project, header }) {
   );
 }
 
-/* ---------- Toutes les tâches (onglet Tâches) : par statut, puis par projet et par jalon ---------- */
+/* ---------- Toutes les tâches (onglet Tâches) : à faire, en cours, en retard ---------- */
 
 let allCol = 'todo'; // colonne affichée sur téléphone
+const isLate = (t) => dueState(t) === 'late';
+const ALL_COLUMNS = [
+  { key: 'todo', label: 'À faire', has: (t) => t.status === 'todo' && !isLate(t) },
+  { key: 'doing', label: 'En cours', has: (t) => t.status === 'doing' && !isLate(t) },
+  { key: 'late', label: 'En retard', has: isLate },
+];
 
-export async function renderAllTasks(container, { header, projectHref }) {
-  const refresh = () => renderAllTasks(container, { header, projectHref });
+export async function renderAllTasks(container, { header }) {
+  const refresh = () => renderAllTasks(container, { header });
   const list = await store.listProjects();
   const projects = new Map(list.map((p) => [p.id, p]));
-  const tasks = await store.listTasks();
-  const groups = [...list, null].map((project) => {
-    const mine = tasks.filter((t) => (t.projectId || null) === (project?.id || null));
-    return { project, tasks: mine, milestones: store.sortMilestones(mine) };
-  });
+  const all = await store.listTasks();
+  const tasks = all.filter((t) => !t.milestone && t.status !== 'done');
 
-  // Dans une colonne : le projet, puis ses tâches liées au même jalon, puis les autres.
-  const groupParts = (g, status) => {
-    const inCol = g.tasks.filter((t) => !t.milestone && t.status === status).sort(sortTasks);
-    const card = (t) => taskCard(t, projects, { onChange: refresh, showProject: false, draggable: true });
-    const msIds = new Set(g.milestones.map((m) => m.id));
-    const parts = [];
-    for (const m of g.milestones) {
-      const mine = inCol.filter((t) => t.milestoneId === m.id);
-      // Un jalon encore sans tâche reste visible dans la colonne de son propre statut.
-      const empty = m.status === status && !g.tasks.some((t) => !t.milestone && t.milestoneId === m.id);
-      if (mine.length || empty) parts.push(msHead(m, refresh, [], g.tasks), ...mine.map(card));
-    }
-    const loose = inCol.filter((t) => !msIds.has(t.milestoneId));
-    if (loose.length && parts.length) parts.push(h('div', { class: 'ms-group-head plain' }, h('span', { class: 'ms-name' }, 'Sans jalon')));
-    parts.push(...loose.map(card));
-    if (!parts.length) return null;
-    const name = g.project?.name || 'Sans projet';
-    return h('div', { class: 'proj-group', dataset: { project: g.project?.id || 'none' } },
-      h(g.project ? 'a' : 'div', { class: `proj-group-head ${g.project ? '' : 'plain'}`, href: g.project ? projectHref(g.project) : null, title: g.project ? 'Ouvrir les tâches du projet' : null },
-        g.project ? tile(g.project) : null, h('span', { class: 'ms-name' }, name), h('span', { class: 'count' }, String(inCol.length))),
-      ...parts);
-  };
+  // Les tâches d'un même projet se suivent (ordre du classement), et dans un projet celles d'un même jalon.
+  const place = new Map(list.map((p, i) => [p.id, i]));
+  const msPlace = new Map(store.sortMilestones(all).map((m, i) => [m.id, i]));
+  const at = (map, id) => map.get(id) ?? Infinity;
+  const cmp = (x, y) => (x === y ? 0 : x < y ? -1 : 1);
+  const byProject = (a, b) => cmp(at(place, a.projectId), at(place, b.projectId))
+    || cmp(at(msPlace, a.milestoneId), at(msPlace, b.milestoneId)) || sortTasks(a, b);
 
-  const count = (key) => tasks.filter((t) => !t.milestone && t.status === key).length;
-  const tabs = h('div', { class: 'board-tabs segmented' }, ...STATUS.map((st) => h('button', {
-    class: st.key === allCol ? 'active' : '', dataset: { key: st.key },
+  const count = (c) => String(tasks.filter(c.has).length);
+  const tabs = h('div', { class: 'board-tabs segmented' }, ...ALL_COLUMNS.map((c) => h('button', {
+    class: c.key === allCol ? 'active' : '', dataset: { key: c.key },
     onclick: () => {
-      allCol = st.key;
+      allCol = c.key;
       board.querySelectorAll('.col').forEach((el) => el.classList.toggle('show', el.dataset.key === allCol));
       tabs.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.key === allCol));
     },
-  }, st.label, h('span', { class: 'count' }, String(count(st.key))))));
+  }, c.label, h('span', { class: 'count' }, count(c)))));
 
-  const board = h('div', { class: 'board' }, ...STATUS.map((st) => {
-    const col = h('section', { class: `col col-${st.key} ${st.key === allCol ? 'show' : ''}`, dataset: { key: st.key } },
-      h('div', { class: 'col-head' }, h('h2', {}, st.label), h('span', { class: 'count' }, String(count(st.key)))),
-      st.key === 'done' ? null : quickAdd(`all:${st.key}`, {
-        label: `Ajouter une tâche dans ${st.label}`,
+  const board = h('div', { class: 'board all-board' }, ...ALL_COLUMNS.map((c) => {
+    const inCol = tasks.filter(c.has).sort(byProject);
+    const cards = inCol.map((t, i) => {
+      const el = taskCard(t, projects, { onChange: refresh, draggable: true, statusChip: c.key === 'late' });
+      if (i && inCol[i - 1].projectId !== t.projectId) el.classList.add('next-project');
+      return el;
+    });
+    const col = h('section', { class: `col col-${c.key} ${c.key === allCol ? 'show' : ''}`, dataset: { key: c.key } },
+      h('div', { class: 'col-head' }, h('h2', {}, c.label), h('span', { class: 'count' }, count(c))),
+      cards.length || c.key !== 'late' ? h('div', { class: 'col-list' }, ...cards) : h('p', { class: 'muted small' }, 'Rien en retard.'),
+      c.key === 'late' ? null : quickAdd(`all:${c.key}`, {
+        label: `Ajouter une tâche dans ${c.label}`,
         projects: list,
-        onAdd: async (fields) => { await store.createTask({ ...fields, status: st.key }); await refresh(); },
-      }),
-      h('div', { class: 'col-list' }, ...groups.map((g) => groupParts(g, st.key))));
+        onAdd: async (fields) => { await addTask({ ...fields, status: c.key }); await refresh(); },
+      }));
     col.addEventListener('dragover', (e) => { e.preventDefault(); col.classList.add('over'); });
     col.addEventListener('dragleave', (e) => { if (!col.contains(e.relatedTarget)) col.classList.remove('over'); });
     col.addEventListener('drop', async (e) => {
       e.preventDefault();
       col.classList.remove('over');
       const t = await store.getTask(e.dataTransfer.getData('text/plain'));
-      if (!t || t.status === st.key) return;
-      t.status = st.key;
+      if (!t || c.has(t)) return;
+      if (c.key === 'late') { toast('Une tâche passe en retard toute seule quand son échéance est dépassée.'); return; }
+      if (isLate(t)) toast('Elle reste en retard tant que son échéance est passée : ouvre-la pour changer la date.', { duration: 5000 });
+      if (t.status === c.key) return;
+      t.status = c.key;
       await store.saveTask(t);
       refresh();
     });
