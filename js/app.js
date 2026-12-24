@@ -10,7 +10,7 @@ import * as archive from './archive.js';
 import { renderBoard, renderAllTasks, taskSheet, progressBar, isEntering } from './tasks.js';
 import { renderGantt, exitGanttFull } from './gantt.js';
 
-export const APP_VERSION = '1.3.11';
+export const APP_VERSION = '1.3.12';
 
 const NAV = [
   { name: 'notes', label: 'Notes', icon: 'notes' },
