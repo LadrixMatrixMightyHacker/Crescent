@@ -319,6 +319,47 @@ export async function createTask(fields = {}) {
   return task;
 }
 
+// Ajoute une tâche. Dans un projet, elle s'écrit aussi dans la note principale, en
+// case à cocher liée. Renvoie { task, note } : « linked », « none » (pas de note
+// principale), « locked » (note verrouillée) ou null (sans projet, ou jalon).
+export async function addTask(fields) {
+  if (!fields.projectId || fields.milestone) return { task: await createTask(fields), note: null };
+  const main = (await db.getAll('notes')).find((n) => !n.deleted && n.projectId === fields.projectId && n.role === 'main');
+  if (!main || main.locked) return { task: await createTask(fields), note: main ? 'locked' : 'none' };
+
+  const block = newBlock('check', { text: fields.title, checked: fields.status === 'done' });
+  if (fields.start) block.start = fields.start;
+  if (fields.due) block.due = fields.due;
+  if ((fields.categoryId || null) !== (main.categoryId || null) && fields.categoryId) block.categoryId = fields.categoryId;
+  const blocks = [...(main.blocks || [])];
+  blocks.splice(taskPlace(blocks, fields.milestoneId, block), 0, block);
+  main.blocks = blocks;
+  main.updatedAt = Date.now();
+  main.device = await deviceId();
+  await db.put('notes', main);
+  changed('note', main.id);
+  await syncNoteTasks(main);
+  const task = await getTask(noteTaskId(block.id));
+  if (fields.status === 'doing' || fields.notes) {
+    Object.assign(task, { status: fields.status || 'todo', notes: fields.notes || '' });
+    await saveTask(task);
+  }
+  return { task, note: 'linked' };
+}
+
+// Où écrire la case : sous le titre de son jalon, ou avant le premier titre si elle
+// n'en a pas (sous un titre, elle appartiendrait à ce jalon).
+function taskPlace(blocks, msId, block) {
+  const head = msId ? blocks.findIndex((b) => b.type === 'h1' && milestoneId(b.id) === msId) : -1;
+  if (msId && head < 0) block.milestoneId = msId; // jalon créé à la main, sans titre dans la note
+  const next = blocks.findIndex((b, i) => i > head && b.type === 'h1');
+  const end = next < 0 ? blocks.length : next;
+  for (let i = end - 1; i > head; i -= 1) if (blocks[i].type === 'check') return i + 1;
+  let at = end;
+  while (at - 1 > head && blocks[at - 1].type === 'text' && !blocks[at - 1].text.trim()) at -= 1;
+  return at;
+}
+
 export async function getTask(id) {
   const t = await db.get('tasks', id);
   return t && !t.deleted ? t : null;
@@ -411,11 +452,11 @@ export async function syncNoteTasks(note) {
       ...(cur && !cur.deleted ? cur : { id, createdAt: Date.now(), order: order++, notes: '' }),
       title: ms ? `${msNum.get(b.id)}. ${b.text.trim()}` : b.text.trim(), status,
       start: ms ? null : b.start || null, due: ms ? b.due || b.start || null : b.due || null,
-      milestone: ms, categoryId: note.categoryId || null, mainNote: isMain || undefined,
+      milestone: ms, categoryId: (!ms && isMain && b.categoryId) || note.categoryId || null, mainNote: isMain || undefined,
       projectId: note.projectId || null, noteId: note.id, blockId: b.id, deleted: false,
     };
     if (ms) next.milestoneId = null;
-    else if (isMain) next.milestoneId = msOf.get(b.id) || null;
+    else if (isMain) next.milestoneId = msOf.get(b.id) || b.milestoneId || null;
     else if (cur && !cur.deleted && cur.projectId !== next.projectId) next.milestoneId = null;
     if (status === 'done' && !next.doneAt) next.doneAt = Date.now();
     if (status !== 'done') delete next.doneAt;
@@ -454,8 +495,12 @@ async function pushTaskToNote(task, removed = false) {
     delete b.start;
   } else {
     const checked = task.status === 'done';
-    if (b.text === task.title && !!b.checked === checked && (b.start || null) === (task.start || null) && (b.due || null) === (task.due || null)) return;
+    // Dans la note principale, une tâche peut avoir sa propre catégorie.
+    const ownCat = raw.role === 'main' && task.categoryId && task.categoryId !== raw.categoryId ? task.categoryId : null;
+    if (b.text === task.title && !!b.checked === checked && (b.start || null) === (task.start || null) && (b.due || null) === (task.due || null)
+      && (b.categoryId || null) === ownCat) return;
     b.text = task.title;
+    if (ownCat) b.categoryId = ownCat; else delete b.categoryId;
     b.checked = checked;
     if (task.start) b.start = task.start; else delete b.start;
     if (task.due) b.due = task.due; else delete b.due;
