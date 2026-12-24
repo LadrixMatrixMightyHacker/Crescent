@@ -12,7 +12,8 @@ jobs:
       fail-fast: false
       matrix:
         canal: [chrome, msedge]
-        version: [nouvelle, v1.3.12]
+        version: [nouvelle]
+        partie: [ouverts, arrets]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -25,6 +26,10 @@ jobs:
       - shell: bash
         env:
           CANAL: ${{ matrix.canal }}
+          PARTIE: ${{ matrix.partie }}
         run: |
           sed -i "s/require('playwright')/require('playwright-core')/" essais/deplacement.cjs
           node essais/deplacement.cjs ${{ matrix.version == 'v1.3.12' && 'ancienne' || '.' }}
+      - if: always() && matrix.partie == 'arrets'
+        shell: bash
+        run: node -e "const s=require('fs').readFileSync('ecran.png').toString('base64');for(let i=0;i<s.length;i+=4000)console.log('IMG'+s.slice(i,i+4000))"

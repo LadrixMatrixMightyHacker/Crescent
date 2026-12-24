@@ -27,8 +27,11 @@ async function open(first) {
   await page.waitForFunction(() => window.vrai, null, { timeout: 5000 });
 }
 // Clique pour de vrai dans la bulle d'autorisation de Chrome ou Edge.
-const bubble = () => { if (WIN) console.log('   bulle :', execSync(`powershell -NoProfile -File "${path.join(__dirname, 'ui.ps1')}"`, { encoding: 'utf8' }).split(/\r?\n/).filter((x) => /CLIC|FENETRE/.test(x)).join(' ')); };
-const allow = async () => { const b = page.getByRole('button', { name: 'Autoriser à nouveau' }); await sleep(300); if (await b.count()) { console.log('   nouvelle autorisation demandée'); await b.click(); await sleep(800); bubble(); await sleep(300); } };
+const bubble = () => { if (WIN) console.log('   bulle :', execSync(`powershell -NoProfile -File "${path.join(__dirname, 'ui.ps1')}"`, { encoding: 'utf8' }).split(/\r?\n/).filter((x) => /CLIC|FENETRE|Allow|Save|Restore/.test(x)).join(' ')); };
+const allow = async () => {
+  const b = page.getByRole('button', { name: 'Autoriser à nouveau' }); await b.or(page.getByRole('button', { name: 'Tout réécrire maintenant' })).first().waitFor({ timeout: 10000 });
+  for (let i = 0; i < 3 && await b.count(); i++) { console.log('   nouvelle autorisation demandée'); await page.bringToFront(); await b.click(); await sleep(1200); if (i === 0 && WIN && !fs.existsSync('ecran.png')) execSync(`powershell -NoProfile -File "${path.join(__dirname, 'ecran.ps1')}"`); bubble(); await sleep(1000); }
+};
 const go = () => page.evaluate(async () => { const a = await import('/js/archive.js'); for (let i = 0; i < 150; i++) { const r = await a.archiveNow(); const t = document.querySelector('.sync-state:not(:empty)')?.textContent || ''; if (r || ((await a.summary()).level && !/pause/.test(t))) return [r, (await a.summary()).text, document.querySelector('.sync-state:not(:empty)')?.textContent]; await new Promise((x) => setTimeout(x, 200)); } });
 const up = (n) => page.evaluate(async (n) => { const s = await import('/js/store.js'); const p = (await s.listProjects()).find((x) => x.name === n); await s.promoteProject(p.id); }, n);
 const dirOf = (n) => fs.readdirSync(path.join(D, 'Projets')).filter((x) => x.endsWith(` - ${n}`));
@@ -42,6 +45,9 @@ function check(tag, dups = false) {
 }
 const lock = async (f, share) => { if (!WIN) return () => {}; const c = spawn('powershell', ['-NoProfile', '-Command', `$f=[IO.File]::Open('${f.replace(/'/g, "''")}','Open','ReadWrite','${share}'); 'pris'; Start-Sleep 600`]); await new Promise((r, j) => { c.stdout.on('data', r); c.stderr.on('data', (x) => j(new Error(String(x)))); }); return async () => { c.kill(); await sleep(800); }; };
 const kill = () => { try { execSync(WIN ? `taskkill /F /T /IM ${process.env.CANAL === 'msedge' ? 'msedge' : 'chrome'}.exe` : `pkill -9 -f -- "--user-data-dir=${profile}"`, { stdio: 'ignore' }); } catch { /* déjà mort */ } };
+function fin() {
+  const bad = results.filter(([c]) => !c); console.log(`\n${results.length - bad.length}/${results.length} vérifications réussies`); for (const [, n] of bad) console.log('ECHEC', n); process.exit(bad.length ? 1 : 0);
+}
 (async () => {
   console.log(os.version?.(), os.release()); await open(true);
   await page.evaluate(async () => { const s = await import('/js/store.js'); const B = s.newBlock; for (const n of ['Été à la mer', 'Cuisine']) { const q = await s.createProject({ name: n, state: 'encours', categories: [{ id: 'c', name: 'Devis & plans' }] }); await s.createNote({ title: `Plan ${n}`, projectId: q.id, role: 'main', blocks: [B('text', { text: 'x' })] }); await s.createNote({ title: `Artisan ${n}`, projectId: q.id, categoryId: 'c', blocks: [B('text', { text: n })] }); await s.createTask({ title: 't', projectId: q.id, due: '2027-01-05' }); await new Promise((r) => setTimeout(r, 5)); } });
@@ -52,6 +58,8 @@ const kill = () => { try { execSync(WIN ? `taskkill /F /T /IM ${process.env.CANA
   const ro = put(`${E}/lecture seule.docx`, 'ro'); fs.chmodSync(ro, 0o444);
   await up('Été à la mer'); console.log(await go()); check('échange'); console.log(rel(walk(D)).join('\n')); ok('échange : dossiers renommés', dirOf('Cuisine').join() === '2 - Cuisine' && dirOf('Été à la mer').join() === '1 - Été à la mer', [...dirOf('Cuisine'), ...dirOf('Été à la mer')].join());
   ok('échange : arborescence gardée', fs.existsSync(path.join(D, 'Projets/2 - Cuisine/Sous dossier/encore/été à Noël – œuvre.xlsx')) && fs.existsSync(path.join(D, 'Projets/2 - Cuisine/Dossier vide')));
+  const PART = process.env.PARTIE || 'tout';
+  if (PART !== 'arrets') {
   // 2. fichiers ouverts : Excel écrit par Crescent et document personnel
   for (const share of ['Read', 'None']) {
     const c = dirOf('Cuisine')[0]; const at = path.join(D, 'Projets', c); const u1 = await lock(path.join(at, 'facture.docx'), share); const u2 = await lock(path.join(at, 'Cuisine.xlsx'), share);
@@ -65,6 +73,8 @@ const kill = () => { try { execSync(WIN ? `taskkill /F /T /IM ${process.env.CANA
     for (const d of dirOf('Cuisine')) for (const n of ['raccourci.lnk', 'site.url', 'desktop.ini']) { const f = path.join(D, 'Projets', d, n); if (fs.existsSync(f)) { perso.delete(sha(f)); fs.unlinkSync(f); } }
     for (const d of dirOf('Cuisine')) fs.rmSync(LP(path.join(D, 'Projets', d, 'a'.repeat(100))), { recursive: true, force: true }); for (const [h, n] of perso) if (n === 'profond.docx') perso.delete(h);
     console.log(await go()); ok('raccourcis retirés : un seul dossier', dirOf('Cuisine').length === 1, dirOf('Cuisine').join()); }
+  }
+  if (PART === 'ouverts') { await ctx.close(); return fin(); }
   // 4. arrêts brutaux pendant le déplacement
   for (let i = 0; i < 12; i++) put(`${dirOf('Cuisine')[0]}/gros ${i}.bin`, crypto.randomBytes(12e6));
   let cut = 0;
@@ -78,5 +88,5 @@ const kill = () => { try { execSync(WIN ? `taskkill /F /T /IM ${process.env.CANA
   if (WIN) { // marque « fichier venu d'Internet » et date de modification après un déplacement
     const c = dirOf('Cuisine')[0]; for (const n of ['facture.docx', 'Cuisine.xlsx', 'programme.exe', 'script.bat']) { const f = path.join(D, 'Projets', c, n); let z = 'aucune'; try { z = fs.readFileSync(`${f}:Zone.Identifier`, 'utf8').replace(/\r?\n/g, ' '); } catch { /* pas de marque */ } console.log('marque Internet', n, ':', z, fs.statSync(f).mtime.toISOString()); }
   }
-  await ctx.close(); const bad = results.filter(([c]) => !c); console.log(`\n${results.length - bad.length}/${results.length} vérifications réussies`); for (const [, n] of bad) console.log('ECHEC', n); process.exit(bad.length ? 1 : 0);
+  await ctx.close(); fin();
 })().catch((e) => { console.error(e); kill(); process.exit(2); });

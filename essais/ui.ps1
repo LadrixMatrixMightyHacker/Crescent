@@ -8,6 +8,6 @@ foreach ($w in $A::RootElement.FindAll($S::Children, [System.Windows.Automation.
   "FENETRE $($w.Current.Name)"
   foreach ($b in $w.FindAll($S::Descendants, $cond)) {
     "  bouton $($b.Current.Name)"
-    if ($b.Current.Name -match '^(Allow on every visit|Allow this time|Edit files|Save changes|Allow)$' -and -not $done) { $done = $true; Start-Sleep 1; $b.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); "  CLIC"; Start-Sleep 1 }
+    if ($b.Current.Name -match '^(Allow on every visit|Edit files|Save changes|Allow)$' -and -not $done) { $done = $true; Start-Sleep 1; $n = $b.Current.Name; $b.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); "  CLIC $n"; Start-Sleep 1 }
   }
 }
