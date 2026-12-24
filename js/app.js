@@ -9,7 +9,7 @@ import * as sync from './sync.js';
 import { renderBoard, taskSheet, progressBar } from './tasks.js';
 import { renderGantt, exitGanttFull } from './gantt.js';
 
-export const APP_VERSION = '1.0.1';
+export const APP_VERSION = '1.2.0';
 
 const NAV = [
   { name: 'notes', label: 'Notes', icon: 'notes' },
@@ -41,7 +41,7 @@ const sidebar = h('aside', { class: 'sidebar' },
           : null)),
   ),
   h('div', { class: 'sidebar-section' },
-    h('div', { class: 'section-label' }, 'Projets'),
+    h('div', { class: 'section-label' }, 'Projets prioritaires'),
     sidebarProjects,
   ),
   h('div', { class: 'sidebar-bottom' },
@@ -183,6 +183,51 @@ async function chooseState(project) {
   route();
 }
 
+function priorityLabel(on) {
+  return on ? 'Prioritaire' : 'Non prioritaire';
+}
+
+// Rend un projet prioritaire (affiché dans la barre de gauche) ou non.
+async function togglePriority(project) {
+  const on = !store.isPriority(project);
+  const saved = await store.setProjectPriority(project.id, on);
+  if (!saved) return;
+  Object.assign(project, saved);
+  toast(`« ${project.name} » est maintenant ${on ? 'prioritaire' : 'non prioritaire'}`);
+}
+
+// Pastille de la page d'un projet.
+function priorityChip(project) {
+  const el = h('button', {
+    class: 'state-chip prio-chip', type: 'button', title: 'Changer la priorité du projet',
+    onclick: async () => { await togglePriority(project); paint(); },
+  });
+  const paint = () => {
+    const on = store.isPriority(project);
+    el.classList.toggle('on', on);
+    el.setAttribute('aria-pressed', String(on));
+    el.replaceChildren(icon('star'), priorityLabel(on));
+  };
+  paint();
+  return el;
+}
+
+// Étoile d'une carte de l'onglet Projets.
+function priorityStar(project) {
+  const on = store.isPriority(project);
+  return h('button', {
+    class: `icon-btn prio-star${on ? ' on' : ''}`, type: 'button', 'aria-pressed': String(on),
+    title: on ? 'Prioritaire : toucher pour retirer' : 'Non prioritaire : toucher pour rendre prioritaire',
+    'aria-label': `Projet prioritaire : ${project.name}`,
+    onclick: async (e) => {
+      e.preventDefault(); // la carte est un lien
+      e.stopPropagation();
+      await togglePriority(project);
+      await renderProjects();
+    },
+  }, icon('star'));
+}
+
 function chips(note) {
   const s = store.noteStats(note);
   return [
@@ -237,7 +282,7 @@ async function renderNoteSpace({ id, project = null }) {
     head = h('header', { class: 'list-header project-header' },
       h('div', { class: 'project-head-row' },
         projectTile(project, 'big', headPlace),
-        h('div', { class: 'project-title' }, h('h1', { title: project.name }, project.name), h('div', { class: 'sub project-sub' }, stateChip(project, () => chooseState(project)), countEl)),
+        h('div', { class: 'project-title' }, h('h1', { title: project.name }, project.name), h('div', { class: 'sub project-sub' }, stateChip(project, () => chooseState(project)), priorityChip(project), countEl)),
       ),
       h('div', { class: 'list-actions project-actions' },
         h('a', { class: 'icon-btn', href: `#/tasks/${project.id}`, 'aria-label': 'Tâches du projet', title: 'Tâches du projet' }, icon('tasks')),
@@ -320,14 +365,14 @@ async function refreshList() {
     rows.push(...main.map((n) => noteRow(n, n.id === activeId)));
     // Catégories repliables (1.0.1) : le choix est gardé sur l'appareil. Une recherche déplie tout.
     const pid = notesState.projectId;
-    const folded = catFolds();
+    const folded = readFolds(CAT_FOLD_KEY);
     const group = (key, name, list, emptyText) => {
       const closed = !notesState.query && folded.has(`${pid}:${key}`);
       rows.push(h('div', { class: `cat-head${closed ? ' closed' : ''}` },
         h('button', {
           class: 'cat-toggle', type: 'button', 'aria-expanded': String(!closed),
           title: closed ? 'Déplier' : 'Replier',
-          onclick: () => { toggleCatFold(`${pid}:${key}`); refreshList(); },
+          onclick: () => { toggleFold(CAT_FOLD_KEY, `${pid}:${key}`); refreshList(); },
         }, h('span', { class: 'cat-chev' }, icon('down')), h('span', { class: 'cat-name-label' }, name), h('span', { class: 'count' }, String(list.length))),
         key === '__loose' ? null : h('button', {
           class: 'cat-edit', type: 'button', title: 'Gérer les catégories', 'aria-label': 'Gérer les catégories',
@@ -359,13 +404,14 @@ async function backupReminder() {
 /* ----- Catégories d'un projet ----- */
 
 const CAT_FOLD_KEY = 'crescent.catFold';
-function catFolds() {
-  try { return new Set(JSON.parse(localStorage.getItem(CAT_FOLD_KEY) || '[]')); } catch { return new Set(); }
+const STATE_FOLD_KEY = 'crescent.stateFold';
+function readFolds(storageKey) {
+  try { return new Set(JSON.parse(localStorage.getItem(storageKey) || '[]')); } catch { return new Set(); }
 }
-function toggleCatFold(k) {
-  const s = catFolds();
+function toggleFold(storageKey, k) {
+  const s = readFolds(storageKey);
   if (s.has(k)) s.delete(k); else s.add(k);
-  localStorage.setItem(CAT_FOLD_KEY, JSON.stringify([...s]));
+  localStorage.setItem(storageKey, JSON.stringify([...s]));
 }
 
 async function chooseCategory(note) {
@@ -649,20 +695,37 @@ async function renderProjects() {
   const counts = new Map();
   for (const n of await store.listNotes({ all: true })) if (n.projectId) counts.set(n.projectId, (counts.get(n.projectId) || 0) + 1);
   const allTasks = await store.listTasks();
+  if (view !== 'projects') return; // on a changé de page entre-temps
+  const folded = readFolds(STATE_FOLD_KEY);
+  const place = new Map(projects.map((p, i) => [p.id, i]));
+  const card = (p) => h('a', { class: `card project-card st-${store.projectState(p).key}`, href: `#/projects/${p.id}`, dataset: { id: p.id } },
+    promoteTile(p, place.get(p.id)),
+    h('div', { class: 'project-card-text' },
+      h('h3', {}, p.name),
+      h('p', { class: 'muted small' }, `${counts.get(p.id) || 0} note${(counts.get(p.id) || 0) > 1 ? 's' : ''} · ${shortDate(p.updatedAt)}`),
+      projectProgress(p, allTasks.filter((t) => t.projectId === p.id)),
+    ),
+    priorityStar(p),
+  );
+  // Une section repliable par état ; le choix est gardé sur l'appareil.
+  const section = ({ state, projects: list }) => {
+    const closed = folded.has(state.key);
+    const dot = h('span', { class: 'state-dot' });
+    dot.style.setProperty('--sc', state.color);
+    return h('section', { class: 'state-section', dataset: { state: state.key } },
+      h('h2', { class: `cat-head${closed ? ' closed' : ''}` }, h('button', {
+        class: 'cat-toggle', type: 'button', 'aria-expanded': String(!closed), title: closed ? 'Déplier' : 'Replier',
+        onclick: () => { toggleFold(STATE_FOLD_KEY, state.key); renderProjects(); },
+      }, h('span', { class: 'cat-chev' }, icon('down')), dot, h('span', {}, state.label), h('span', { class: 'count' }, String(list.length)))),
+      closed ? null : h('div', { class: 'project-grid' }, ...list.map(card)),
+    );
+  };
   main.replaceChildren(h('div', { class: 'page' },
-    pageHeader('Projets', projects.length > 1 ? `${projects.length} projets · touche une icône pour la faire monter au classement` : `${projects.length} projet`, [
+    pageHeader('Projets', projects.length > 1 ? `${projects.length} projets · touche l’icône pour classer, l’étoile pour la priorité` : `${projects.length} projet`, [
       h('button', { class: 'btn btn-primary', onclick: createProjectFlow }, icon('plus'), h('span', { class: 'wide-inline' }, 'Nouveau projet')),
     ]),
     projects.length
-      ? h('div', { class: 'project-grid' }, ...projects.map((p, i) => h('a', { class: `card project-card st-${store.projectState(p).key}`, href: `#/projects/${p.id}`, dataset: { id: p.id } },
-        promoteTile(p, i),
-        h('div', { class: 'project-card-text' },
-          h('h3', {}, p.name),
-          stateChip(p),
-          h('p', { class: 'muted small' }, `${counts.get(p.id) || 0} note${(counts.get(p.id) || 0) > 1 ? 's' : ''} · ${shortDate(p.updatedAt)}`),
-          projectProgress(p, allTasks.filter((t) => t.projectId === p.id)),
-        ),
-      )))
+      ? h('div', { class: 'state-sections' }, ...store.projectsByState(projects).map(section))
       : h('section', { class: 'panel empty' },
         icon('projects', 'empty-icon'),
         h('p', {}, 'Aucun projet pour l’instant.'),
@@ -689,7 +752,7 @@ function promoteTile(p, i) {
   return tile;
 }
 
-// Fenêtre de création / modification : nom, couleur, icône, état.
+// Fenêtre de création / modification : nom, couleur, icône, état, priorité.
 function projectSheet(project = {}) {
   return new Promise((resolve) => {
     let color = project.color || 'ambre';
@@ -701,6 +764,15 @@ function projectSheet(project = {}) {
       return b;
     }));
     const paintStates = () => statesEl.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.key === state));
+    let priority = store.isPriority(project);
+    const prioEl = h('div', { class: 'state-choices' }, ...[true, false].map((on) => h('button', {
+      type: 'button', class: `state-chip prio-chip${on ? ' on' : ''}`, dataset: { on: String(on) }, onclick: () => { priority = on; paintPriority(); },
+    }, icon('star'), priorityLabel(on))));
+    const paintPriority = () => prioEl.querySelectorAll('button').forEach((b) => {
+      const active = b.dataset.on === String(priority);
+      b.classList.toggle('active', active);
+      b.setAttribute('aria-pressed', String(active));
+    });
     const name = h('input', { class: 'field', placeholder: 'Nom du projet', value: project.name || '' });
     const preview = h('span', { class: 'ptile big' });
     const paint = () => {
@@ -725,12 +797,13 @@ function projectSheet(project = {}) {
     const overlay = h('div', { class: 'overlay', onclick: (e) => { if (e.target === overlay) close(null); } },
       h('form', {
         class: 'sheet wide', role: 'dialog', 'aria-modal': 'true',
-        onsubmit: (e) => { e.preventDefault(); close({ name: name.value.trim() || 'Nouveau projet', color, icon: iconKey, state }); },
+        onsubmit: (e) => { e.preventDefault(); close({ name: name.value.trim() || 'Nouveau projet', color, icon: iconKey, state, priority }); },
       },
       h('div', { class: 'sheet-title-row' }, preview, h('h2', {}, project.id ? 'Modifier le projet' : 'Nouveau projet')),
       name,
       h('div', { class: 'section-label' }, 'Couleur'), colorsEl,
       h('div', { class: 'section-label' }, 'État'), statesEl,
+      h('div', { class: 'section-label' }, 'Priorité (les prioritaires s’affichent à gauche sur PC)'), prioEl,
       h('div', { class: 'section-label' }, 'Icône'), iconsEl,
       h('div', { class: 'sheet-actions' },
         h('button', { class: 'btn', type: 'button', onclick: () => close(null) }, 'Annuler'),
@@ -740,6 +813,7 @@ function projectSheet(project = {}) {
     document.body.append(overlay);
     paint();
     paintStates();
+    paintPriority();
     if (!project.id) name.focus();
   });
 }
@@ -860,10 +934,13 @@ async function renderSidebarProjects() {
   const projects = await store.listProjects();
   projectsCount.textContent = projects.length ? String(projects.length) : '';
   const { projectId } = parseHash();
-  sidebarProjects.replaceChildren(...(projects.length
-    ? projects.slice(0, 12).map((p, i) => h('a', { class: `side-project ${p.id === projectId ? 'active' : ''}`, href: `#/projects/${p.id}`, dataset: { project: p.id } },
+  // La médaille garde la place au classement général, même si des projets sont masqués ici.
+  const shown = projects.map((p, i) => ({ p, i })).filter(({ p }) => store.isPriority(p));
+  sidebarProjects.replaceChildren(...(shown.length
+    ? shown.map(({ p, i }) => h('a', { class: `side-project ${p.id === projectId ? 'active' : ''}`, href: `#/projects/${p.id}`, dataset: { project: p.id } },
       projectTile(p, 'small', i + 1), h('span', {}, p.name)))
-    : [h('p', { class: 'muted small' }, 'Transforme une note en projet depuis son menu ⋯, ou crée-en un dans Projets.')]));
+    : projects.length ? [h('p', { class: 'muted small' }, 'Aucun projet prioritaire. Touche l’étoile d’un projet dans l’onglet Projets pour l’afficher ici.')]
+      : [h('p', { class: 'muted small' }, 'Transforme une note en projet depuis son menu ⋯, ou crée-en un dans Projets.')]));
 }
 
 function projectProgress(project, tasks) {

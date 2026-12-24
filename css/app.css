@@ -345,6 +345,20 @@ a.card:hover { border-color: var(--line-2); background: #121214; }
 .project-header h1 { font-size: 22px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .project-header .sub { font-size: 14px; }
 .back-projects { margin-left: -8px; }
+/* 1.2 : projets rangés par état, priorité */
+.state-sections { display: flex; flex-direction: column; gap: 26px; }
+.state-section .cat-head { margin: 0 0 10px; padding: 0; }
+.state-section .cat-head.closed { margin-bottom: 0; }
+.state-section .cat-toggle { gap: 10px; }
+.state-section .cat-chev .icon { width: 12px; height: 12px; align-items: center; justify-content: center; }
+.project-card { position: relative; }
+.project-card-text { flex: 1; }
+.project-card h3 { padding-right: 30px; overflow-wrap: anywhere; }
+.project-card .progress-line .small { white-space: nowrap; }
+.prio-star { position: absolute; top: 6px; right: 6px; color: var(--faint); }
+.prio-star.on, .prio-chip.on .icon { color: var(--accent); }
+.prio-star.on svg, .prio-chip.on svg { fill: currentColor; }
+.prio-chip .icon, .prio-chip svg { width: 13px; height: 13px; }
 .wide-inline { display: inline; }
 
 .sheet.wide { max-width: 560px; max-height: calc(100% - 40px); overflow-y: auto; }

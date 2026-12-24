@@ -205,16 +205,22 @@ export async function listProjects() {
   return projects.sort((a, b) => ((a.rank ?? 1e9) - (b.rank ?? 1e9)) || (b.createdAt || 0) - (a.createdAt || 0));
 }
 
-// Fait monter un projet d'une place. Renvoie sa nouvelle place (0 = premier).
+// Fait monter un projet d'une place parmi ceux du même état (l'onglet Projets les
+// range par état). Déjà premier de son état, il monte d'une place au classement
+// général. Renvoie sa nouvelle place (0 = premier).
 export async function promoteProject(id) {
   const list = await listProjects();
   const i = list.findIndex((p) => p.id === id);
   if (i <= 0) return i;
-  [list[i - 1], list[i]] = [list[i], list[i - 1]];
+  const { key } = projectState(list[i]);
+  let to = i - 1;
+  while (to >= 0 && projectState(list[to]).key !== key) to -= 1;
+  if (to < 0) to = i - 1;
+  list.splice(to, 0, ...list.splice(i, 1));
   for (let k = 0; k < list.length; k++) {
     if (list[k].rank !== k + 1) { list[k].rank = k + 1; await saveProject(list[k]); }
   }
-  return i - 1;
+  return to;
 }
 
 export const PROJECT_STATES = [
@@ -228,6 +234,27 @@ export const PROJECT_STATES = [
 // Les projets créés avant les états sont considérés « En cours ».
 export function projectState(project) {
   return PROJECT_STATES.find((s) => s.key === (project?.state || 'encours')) || PROJECT_STATES[1];
+}
+
+// Ordre des sections de l'onglet Projets : ce qui demande de l'attention d'abord.
+const STATE_ORDER = ['encours', 'bloque', 'depart', 'pause', 'termine', 'abandonne'];
+export function projectsByState(projects) {
+  return STATE_ORDER
+    .map((key) => ({ state: PROJECT_STATES.find((s) => s.key === key), projects: projects.filter((p) => projectState(p).key === key) }))
+    .filter((g) => g.projects.length);
+}
+
+// Seuls les projets prioritaires s'affichent dans la barre de gauche. Les projets
+// créés avant la priorité sont prioritaires, pour que rien ne disparaisse.
+export function isPriority(project) {
+  return project?.priority !== false;
+}
+
+export async function setProjectPriority(id, priority) {
+  const project = await getProject(id);
+  if (!project) return null;
+  project.priority = priority;
+  return saveProject(project);
 }
 
 export async function saveProject(project) {

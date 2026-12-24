@@ -46,6 +46,7 @@ export const icons = {
   file: svg(P('M7 3.5h7.5L19 8v12.5H7Z') + P('M14.5 3.5V8H19')),
   download: svg(P('M12 4v11M7 10.5l5 5 5-5M5 20h14')),
   flag: svg(P('M6 21V4M6 4h11l-2 4 2 4H6')),
+  star: svg(P('m12 3.8 2.5 5.2 5.7.8-4.1 4 1 5.7-5.1-2.7-5.1 2.7 1-5.7-4.1-4 5.7-.8Z')),
   up: svg('<path d="M12 6.5 19 17H5Z" fill="currentColor" stroke-width="1.2"/>'),
   down: svg('<path d="M12 17.5 5 7h14Z" fill="currentColor" stroke-width="1.2"/>'),
   italic: svg(P('M10.5 5h7M6.5 19h7M14 5l-4 14'), 'stroke-width="2"'),
