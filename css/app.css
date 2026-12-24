@@ -949,9 +949,3 @@ button.state-chip { cursor: pointer; }
 .choice .state-dot { width: 14px; height: 14px; margin: 0 4px; }
 .project-card.st-termine, .project-card.st-abandonne { opacity: 0.6; }
 .grw.group .gopen .state-dot { width: 8px; height: 8px; }
-
-/* v1.1 : projets que Claude peut lire */
-.claude-projects { display: flex; flex-direction: column; }
-.claude-project { display: flex; align-items: center; gap: 12px; padding: 8px 0; cursor: pointer; }
-.claude-project input { flex: none; width: 20px; height: 20px; accent-color: #6cc58e; }
-.claude-project span { min-width: 0; overflow-wrap: anywhere; }
