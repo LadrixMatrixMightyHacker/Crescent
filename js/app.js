@@ -10,7 +10,7 @@ import * as archive from './archive.js';
 import { renderBoard, renderAllTasks, taskSheet, progressBar, isEntering } from './tasks.js';
 import { renderGantt, exitGanttFull } from './gantt.js';
 
-export const APP_VERSION = '1.3.9';
+export const APP_VERSION = '1.3.10';
 
 const NAV = [
   { name: 'notes', label: 'Notes', icon: 'notes' },
@@ -733,7 +733,7 @@ async function renderProjects() {
     );
   };
   main.replaceChildren(h('div', { class: 'page' },
-    pageHeader('Projets', projects.length > 1 ? `${projects.length} projets · touche l’icône pour classer, l’étoile pour la priorité` : `${projects.length} projet`, [
+    pageHeader('Projets', `${projects.length} projet${projects.length > 1 ? 's' : ''}`, [
       h('button', { class: 'btn btn-primary', onclick: createProjectFlow }, icon('plus'), h('span', { class: 'wide-inline' }, 'Nouveau projet')),
     ]),
     projects.length
