@@ -50,6 +50,7 @@ export async function summary() {
   if (!supported()) return null;
   if (!(await getDir())) return { level: 'warn', text: 'Dossier du PC : à choisir' };
   if (state.level === 'ok') return { level: 'ok', text: state.text.replace('Dossier', 'Dossier du PC') };
+  if (state.text.startsWith('Déplacement')) return { level: '', text: 'Dossier du PC : déplacement en cours' };
   return { level: state.level, text: state.level ? 'Dossier du PC : à vérifier' : 'Dossier du PC : en attente' };
 }
 
@@ -277,10 +278,25 @@ async function dropEmpty(parent, name, path, stuck) {
   }
 }
 
+// Nombre de fichiers d'un dossier, sous-dossiers compris (0 s'il n'existe plus).
+async function countFiles(root, path) {
+  const count = async (dir) => {
+    let n = 0;
+    for await (const e of dir.values()) n += e.kind === 'file' ? 1 : await count(e);
+    return n;
+  };
+  try {
+    return await count(await openDir(root, path.split('/')));
+  } catch (err) {
+    if (err.name === 'NotFoundError' || err.name === 'TypeMismatchError') return 0;
+    throw err;
+  }
+}
+
 // Déplace ce qui reste d'un ancien dossier de projet. Renvoie les noms restés sur place.
 // stuck reçoit les dossiers que le navigateur dit encore remplis alors qu'il n'y
 // montre plus rien : il cache certains fichiers, comme les raccourcis Windows.
-async function moveLeftovers(src, openDst, path, ours, made, stuck) {
+async function moveLeftovers(src, openDst, path, ours, made, stuck, onFile) {
   const left = [];
   const entries = [];
   for await (const e of src.values()) entries.push(e);
@@ -289,12 +305,13 @@ async function moveLeftovers(src, openDst, path, ours, made, stuck) {
     if (ours.has(p.toLowerCase())) { left.push(e.name); continue; }
     try {
       if (e.kind === 'file') {
+        onFile();
         await moveFile(src, e, await openDst());
         continue;
       }
       const openSub = async () => (await openDst()).getDirectoryHandle(e.name, { create: true });
       if (!made.has(p)) await openSub(); // un dossier créé par toi suit, même vide
-      const rest = await moveLeftovers(e, openSub, p, ours, made, stuck);
+      const rest = await moveLeftovers(e, openSub, p, ours, made, stuck, onFile);
       left.push(...rest);
       if (!rest.length) await dropEmpty(src, e.name, p, stuck);
     } catch (err) {
@@ -483,13 +500,25 @@ async function writeAll(dir, force) {
       await saveIndex();
       const current = new Set([...dirOf.values()].map((d) => d.toLowerCase()));
       const ours = new Set(Object.values(index).map((f) => f.path.toLowerCase()));
-      for (const m of [...moves]) {
+      // Les petits dossiers d'abord : un énorme dossier ne fait pas attendre les autres.
+      const sizes = new Map();
+      for (const m of moves) sizes.set(m, current.has(m.from.toLowerCase()) ? 0 : await countFiles(root, m.from));
+      const total = [...sizes.values()].reduce((a, b) => a + b, 0);
+      let done = 0;
+      let shownAt = 0;
+      const onFile = () => {
+        done += 1;
+        if (total < 20 || Date.now() - shownAt < 1000) return;
+        shownAt = Date.now();
+        setState('', `Déplacement de tes documents : ${Math.min(done, total)} sur ${total}. Laisse Crescent ouvert ; sinon, il reprendra à la prochaine ouverture.`);
+      };
+      for (const m of [...moves].sort((a, b) => sizes.get(a) - sizes.get(b))) {
         const to = dirOf.get(m.id);
         let left = [];
         if (to && !current.has(m.from.toLowerCase())) {
           try {
             const src = await openDir(root, m.from.split('/'));
-            left = await moveLeftovers(src, () => openDir(root, to.split('/'), true), m.from, ours, made, stuck);
+            left = await moveLeftovers(src, () => openDir(root, to.split('/'), true), m.from, ours, made, stuck, onFile);
             const [up, name] = split(m.from);
             if (!left.length) await dropEmpty(await openDir(root, up), name, m.from, stuck);
           } catch (err) {
