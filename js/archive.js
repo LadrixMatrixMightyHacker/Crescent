@@ -1,21 +1,27 @@
 // Archivage automatique dans un dossier du PC (Chrome ou Edge sur ordinateur) :
 // les notes en .txt et un classeur Excel par projet.
 //
+// 9 - Projets/
+//   Notes/                     toutes les notes
+//   Projets/<projet>/          l'Excel (Gantt et tâches) et la note principale
+//     <catégorie>/             les notes de cette catégorie
+//     Notes sans catégorie/
+//
 // - Sens unique : Crescent écrit dans le dossier, il n'y relit jamais de données.
-// - Tout est rangé dans un sous-dossier « Crescent ». On ne remplace et on
-//   n'efface que des fichiers inscrits dans l'index (créés par Crescent).
-// - Une note supprimée garde sa dernière copie. Une note verrouillée n'est jamais
-//   écrite, et sa copie lisible est effacée si elle existait.
+// - On ne remplace et on n'efface que ce qui est inscrit dans l'index (créé par
+//   Crescent), et on n'efface que si Crescent sait que l'élément a été supprimé,
+//   déplacé ou verrouillé : un appareil encore vide n'efface donc rien.
+// - Une note verrouillée n'est jamais écrite.
 import * as db from './db.js';
 import * as store from './store.js';
 import * as sync from './sync.js';
 import { noteToText, safeName } from './export.js';
-import { projectWorkbook } from './xlsx.js';
+import { projectWorkbook, isLate } from './xlsx.js';
 import { h, icon, toast, confirmSheet } from './util.js';
 
-const ROOT = 'Crescent';
+const ROOT = '9 - Projets';
 const INDEX = 'index-crescent.json';
-const FORMAT = 1; // à augmenter si la présentation des fichiers change
+const FORMAT = 2; // à augmenter si la présentation des fichiers change
 const OPTS = { mode: 'readwrite' };
 
 export const archiveBus = new EventTarget();
@@ -26,9 +32,19 @@ function setState(level, text) {
   archiveBus.dispatchEvent(new Event('status'));
 }
 
-// Sur téléphone, on ne propose pas l'archivage : l'iPhone ne sait pas le faire.
+// Un PC à écran tactile reste un PC : on se fie au système, pas au pointeur.
+const onPhone = () => /Android|iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
 export function supported() {
-  return typeof window.showDirectoryPicker === 'function' && !window.matchMedia('(pointer: coarse)').matches;
+  return typeof window.showDirectoryPicker === 'function' && !onPhone();
+}
+
+// Ligne d'état de la barre latérale (null : rien à montrer sur cet appareil).
+export async function summary() {
+  if (!supported()) return null;
+  if (!(await getDir())) return { level: 'warn', text: 'Dossier du PC : à choisir' };
+  if (state.level === 'ok') return { level: 'ok', text: state.text.replace('Dossier', 'Dossier du PC') };
+  return { level: state.level, text: state.level ? 'Dossier du PC : à vérifier' : 'Dossier du PC : en attente' };
 }
 
 const getDir = async () => (await db.get('meta', 'archiveDir'))?.value || null;
@@ -75,10 +91,6 @@ async function removeFile(root, path) {
   } catch (err) {
     if (err.name !== 'NotFoundError') throw err;
   }
-  // Un dossier de projet devenu vide disparaît ; sinon le navigateur refuse, et c'est voulu.
-  if (dirs.length > 1) {
-    try { await (await openDir(root, dirs.slice(0, -1))).removeEntry(dirs[dirs.length - 1]); } catch { /* pas vide */ }
-  }
 }
 
 // Nom accepté par Windows : ni point final, ni nom réservé.
@@ -95,41 +107,58 @@ async function signature(text) {
 async function readIndex(root) {
   try {
     const j = JSON.parse(await (await (await root.getFileHandle(INDEX)).getFile()).text());
-    if (j?.app === 'Crescent' && j.files) return j.files;
+    if (j?.app === 'Crescent' && j.files) return { files: j.files, dirs: j.dirs || [] };
   } catch (err) {
     if (err.name !== 'NotFoundError' && !(err instanceof SyntaxError)) throw err;
   }
-  return {};
+  return { files: {}, dirs: [] };
 }
 
 /* ---------- Ce qui doit être dans le dossier ---------- */
 
-async function wantedFiles() {
-  const wanted = [];
-  const projects = (await store.listProjects()).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0) || a.id.localeCompare(b.id));
-  const dirOf = new Map();
+// Donne à chaque nom une version unique dans son dossier.
+function namer() {
   const used = new Set();
-  for (const p of projects) {
-    const base = fileBase(p.name, 'Projet');
+  return (base) => {
     let name = base;
     for (let i = 2; used.has(name.toLowerCase()); i++) name = `${base} (${i})`;
     used.add(name.toLowerCase());
-    dirOf.set(p.id, `Projets/${name}`);
+    return name;
+  };
+}
+
+async function wantedFiles() {
+  const wanted = [];
+  const dirs = ['Notes', 'Projets'];
+  const projects = (await store.listProjects()).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0) || a.id.localeCompare(b.id));
+  const dirOf = new Map(); // projet -> dossier
+  const catDir = new Map(); // « projet/catégorie » -> dossier
+  const projectName = namer();
+  for (const p of projects) {
+    const dir = `Projets/${projectName(fileBase(p.name, 'Projet'))}`;
+    dirOf.set(p.id, dir);
+    const catName = namer();
+    catDir.set(`${p.id}/`, `${dir}/${catName('Notes sans catégorie')}`);
+    for (const c of p.categories || []) catDir.set(`${p.id}/${c.id}`, `${dir}/${catName(fileBase(c.name, 'Catégorie'))}`);
   }
+  dirs.push(...dirOf.values(), ...catDir.values());
   for (const n of await store.listNotes({ all: true })) {
     if (n.locked || store.isEmptyNote(n)) continue;
     const text = noteToText(n);
-    wanted.push({
-      key: `note:${n.id}`, dir: dirOf.get(n.projectId) || 'Notes', base: fileBase(store.noteTitle(n), 'Note'), ext: '.txt',
-      content: text, data: async () => `\ufeff${text.replace(/\n/g, '\r\n')}`,
-    });
+    const base = fileBase(store.noteTitle(n), 'Note');
+    const file = { ext: '.txt', content: text, data: async () => `\ufeff${text.replace(/\n/g, '\r\n')}` };
+    wanted.push({ ...file, key: `note:${n.id}`, dir: 'Notes', base });
+    const dir = dirOf.get(n.projectId);
+    if (!dir) continue;
+    if (n.role === 'main') wanted.push({ ...file, key: `pnote:${n.id}`, dir, base: fileBase(`Note principale - ${base}`, 'Note principale') });
+    else wanted.push({ ...file, key: `pnote:${n.id}`, dir: catDir.get(`${n.projectId}/${n.categoryId || ''}`) || catDir.get(`${n.projectId}/`), base });
   }
   const tasks = await store.listTasks();
   const book = (project, list, dir, base) => wanted.push({
     key: `project:${project?.id || 'none'}`, dir, base, ext: '.xlsx',
     content: JSON.stringify([
       project && [project.name, project.color, project.state, project.categories],
-      list.map((t) => [t.id, t.title, t.status, t.start, t.due, t.notes, !!t.milestone, t.milestoneId, t.categoryId, t.doneAt]),
+      list.map((t) => [t.id, t.title, t.status, t.start, t.due, t.notes, !!t.milestone, t.milestoneId, t.categoryId, t.doneAt, isLate(t)]),
     ]),
     data: () => projectWorkbook(project, list),
   });
@@ -139,7 +168,7 @@ async function wantedFiles() {
   }
   const loose = tasks.filter((t) => !t.projectId);
   if (loose.length) book(null, loose, 'Projets', 'Tâches sans projet');
-  return wanted;
+  return { wanted, dirs };
 }
 
 // Garde le nom déjà attribué s'il convient encore, sinon en cherche un libre.
@@ -158,9 +187,26 @@ async function pickPath(root, w, current, taken) {
 
 /* ---------- Archivage ---------- */
 
+// Ce qui n'est plus voulu : effaçable seulement si Crescent en connaît la raison.
+async function disposable() {
+  const notes = new Set((await db.getAll('notes')).map((n) => n.id));
+  const projects = new Set((await db.getAll('projects')).filter((p) => p.deleted).map((p) => p.id));
+  const anyTask = (await db.getAll('tasks')).length > 0;
+  return (key) => {
+    const [kind, id] = [key.slice(0, key.indexOf(':')), key.slice(key.indexOf(':') + 1)];
+    if (kind === 'note' || kind === 'pnote') return notes.has(id);
+    if (kind === 'project') return id === 'none' ? anyTask : projects.has(id);
+    return false;
+  };
+}
+
+// Le dossier choisi peut déjà être « 9 - Projets » lui-même.
+const openRoot = (dir) => (dir.name === ROOT ? dir : dir.getDirectoryHandle(ROOT, { create: true }));
+
 async function writeAll(dir, force) {
-  const root = await dir.getDirectoryHandle(ROOT, { create: true });
-  const index = await readIndex(root);
+  const root = await openRoot(dir);
+  const { files: index, dirs: oldDirs } = await readIndex(root);
+  const made = new Set(oldDirs); // dossiers créés par Crescent
   const taken = new Set(Object.values(index).map((f) => f.path.toLowerCase()));
   const failed = [];
   let written = 0;
@@ -177,13 +223,25 @@ async function writeAll(dir, force) {
     }
   };
   try {
-    // Notes verrouillées : aucune copie lisible ne doit rester.
-    for (const n of await db.getAll('notes')) {
-      const old = n.locked && index[`note:${n.id}`];
-      if (!old) continue;
-      if (await attempt(old.path, () => removeFile(root, old.path))) { delete index[`note:${n.id}`]; touched = true; }
+    const { wanted, dirs } = await wantedFiles();
+    // D'abord effacer : une note verrouillée ne doit pas laisser de copie lisible.
+    const keep = new Set(wanted.map((w) => w.key));
+    const canDrop = await disposable();
+    for (const [k, f] of Object.entries(index)) {
+      if (keep.has(k) || !canDrop(k)) continue;
+      if (await attempt(f.path, () => removeFile(root, f.path))) { delete index[k]; touched = true; }
     }
-    for (const w of await wantedFiles()) {
+    for (const d of dirs) {
+      try {
+        await openDir(root, d.split('/'));
+      } catch (err) {
+        if (err.name !== 'NotFoundError') throw err;
+        await openDir(root, d.split('/'), true);
+        made.add(d);
+        touched = true;
+      }
+    }
+    for (const w of wanted) {
       const cur = index[w.key];
       const sig = await signature(w.content);
       const path = await pickPath(root, w, cur?.path, taken);
@@ -203,8 +261,19 @@ async function writeAll(dir, force) {
       if (!k.startsWith('old:') || failed.includes(split(f.path)[1])) continue;
       if (await attempt(f.path, () => removeFile(root, f.path))) { delete index[k]; touched = true; }
     }
+    // Dossiers devenus inutiles, du plus profond au moins profond. Le navigateur
+    // refuse d'effacer un dossier qui contient encore quelque chose, et c'est voulu.
+    const need = new Set([...dirs, ...Object.values(index).map((f) => split(f.path)[0].join('/'))].map((d) => d.toLowerCase()));
+    for (const d of [...made].sort((a, b) => b.length - a.length)) {
+      if (need.has(d.toLowerCase())) continue;
+      try {
+        await removeFile(root, d);
+        made.delete(d);
+        touched = true;
+      } catch { /* pas vide */ }
+    }
   } finally {
-    if (touched) await writeFile(root, INDEX, JSON.stringify({ app: 'Crescent', files: index }, null, 1));
+    if (touched) await writeFile(root, INDEX, JSON.stringify({ app: 'Crescent', files: index, dirs: [...made] }, null, 1));
   }
   return { written, failed };
 }
@@ -259,60 +328,80 @@ async function allow() {
 export async function start() {
   if (!supported()) return;
   store.bus.addEventListener('change', () => schedule());
-  sync.syncBus.addEventListener('pulled', () => schedule(2000));
+  // Après chaque synchronisation réussie, on remet le dossier à jour.
+  sync.syncBus.addEventListener('status', () => {
+    const s = sync.status();
+    if (s.level === 'ok' && !s.busy) schedule(500);
+  });
   const dir = await getDir();
   if (!dir) return;
   schedule(3000);
   if ((await dir.queryPermission(OPTS)) !== 'granted') {
-    toast('L’archivage dans ton dossier attend ton autorisation.', { action: 'Autoriser', duration: 15000, onAction: () => allow().catch(console.warn) });
+    toast('Le dossier « 9 - Projets » attend ton autorisation.', { action: 'Autoriser', duration: 15000, onAction: () => allow().catch(console.warn) });
   }
 }
 
 /* ---------- Réglages ---------- */
+
+let shown = null; // redessine la section si elle est à l'écran
+archiveBus.addEventListener('status', () => shown?.());
 
 async function choose(rerender) {
   let dir;
   try {
     dir = await window.showDirectoryPicker({ id: 'crescent-archive', mode: 'readwrite', startIn: 'documents' });
   } catch (err) {
-    if (err.name !== 'AbortError') toast('Ce dossier n’a pas pu être ouvert. Choisis-en un autre, par exemple dans Documents.', { duration: 6000 });
+    if (err.name !== 'AbortError') console.warn(err);
+    setState('warn', 'Aucun dossier choisi. Si le navigateur a parlé de « fichiers système », il refuse Documents, Bureau ou Téléchargements eux-mêmes : ouvre-les, puis choisis ou crée un dossier à l’intérieur.');
+    rerender();
     return;
   }
   await db.put('meta', { key: 'archiveDir', value: dir });
-  setState('', 'Premier archivage…');
+  setState('', 'Première copie…');
   rerender();
-  if (await archiveNow({ force: true })) toast('Archivage en place dans ton dossier');
+  if (await archiveNow({ force: true })) toast('Dossier « 9 - Projets » en place');
   rerender();
 }
 
-export async function renderSettingsSection(el, rerender) {
-  const title = h('h2', {}, 'Archivage dans un dossier du PC');
-  const what = 'Tes notes en .txt et un fichier Excel par projet, avec son Gantt, mis à jour tout seuls quand Crescent est ouvert sur ton PC.';
+export async function renderSettingsSection(el) {
+  const rerender = () => (el.isConnected ? renderSettingsSection(el) : null);
+  shown = rerender;
+  const title = h('h2', {}, 'Dossier « 9 - Projets » sur ton PC');
+  const what = 'Toutes tes notes en .txt et un dossier par projet (Excel avec Gantt et tâches, note principale, un dossier par catégorie), remis à jour à chaque synchronisation tant que Crescent est ouvert sur ton PC.';
   if (!supported()) {
-    el.replaceChildren(title, h('p', { class: 'muted' }, `${what} À activer depuis le PC, dans Chrome ou Edge : ce que tu écris ici y arrivera par la synchronisation.`));
+    el.replaceChildren(title, h('p', { class: 'muted' }, onPhone()
+      ? `${what} À activer depuis le PC : ce que tu écris ici y arrivera par la synchronisation.`
+      : `${what} Ce navigateur ne sait pas écrire dans un dossier : ouvre Crescent dans Chrome ou Edge.`));
     return;
   }
   const dir = await getDir();
+  const status = state.text ? h('p', { class: `sync-state ${state.level}` }, state.text) : '';
   if (!dir) {
     el.replaceChildren(title,
       h('p', { class: 'muted' }, what),
-      h('p', { class: 'muted small' }, 'Ces fichiers sont lisibles par toute personne qui utilise ce PC. Les notes verrouillées n’y sont jamais copiées, et les photos restent dans Crescent.'),
+      h('ol', { class: 'steps' },
+        h('li', {}, 'Clique le bouton ci-dessous.'),
+        h('li', {}, 'Choisis l’endroit où ranger « 9 - Projets ». Documents, Bureau et Téléchargements sont refusés tels quels : entre dedans et prends un dossier à l’intérieur.'),
+        h('li', {}, 'Accepte quand le navigateur demande à modifier les fichiers.'),
+      ),
+      status,
       h('button', { class: 'btn btn-primary', onclick: () => choose(rerender) }, icon('projects'), 'Choisir le dossier…'),
+      h('p', { class: 'muted small' }, 'Ces fichiers sont lisibles par toute personne qui utilise ce PC. Les notes verrouillées n’y sont jamais copiées, et les photos restent dans Crescent.'),
     );
     return;
   }
   const granted = (await dir.queryPermission(OPTS)) === 'granted';
   el.replaceChildren(title,
-    h('p', {}, `Dossier : ${dir.name} › ${ROOT}`),
-    state.text ? h('p', { class: `sync-state ${state.level}` }, state.text) : '',
-    h('p', { class: 'muted small' }, 'Sens unique : modifier un fichier du dossier ne change rien dans Crescent, et ta modification sera remplacée. Une note supprimée garde sa dernière copie ; une note verrouillée est retirée du dossier.'),
+    h('p', {}, `Dossier : ${dir.name === ROOT ? ROOT : `${dir.name} › ${ROOT}`}`),
+    status,
+    h('p', { class: 'muted small' }, 'Sens unique : modifier un de ces fichiers ne change rien dans Crescent, et ta modification sera remplacée. Une note supprimée ou verrouillée dans Crescent disparaît aussi du dossier. Les documents que tu y ajoutes toi-même ne sont jamais touchés.'),
     h('div', { class: 'row' },
       granted
         ? h('button', { class: 'btn btn-primary', onclick: async () => { if (await archiveNow({ force: true })) toast('Dossier entièrement mis à jour'); rerender(); } }, icon('sync'), 'Tout réécrire maintenant')
         : h('button', { class: 'btn btn-primary', onclick: async () => { await allow().catch(console.warn); rerender(); } }, 'Autoriser à nouveau'),
       h('button', { class: 'btn', onclick: () => choose(rerender) }, 'Changer de dossier'),
       h('button', { class: 'btn', onclick: async () => {
-        const ok = await confirmSheet({ title: 'Arrêter l’archivage ?', message: 'Les fichiers déjà créés restent dans ton dossier, mais ne seront plus mis à jour.', confirm: 'Arrêter' });
+        const ok = await confirmSheet({ title: 'Arrêter la mise à jour du dossier ?', message: 'Les fichiers déjà créés restent dans ton dossier, mais ne seront plus mis à jour.', confirm: 'Arrêter' });
         if (!ok) return;
         await db.remove('meta', 'archiveDir');
         setState('', '');

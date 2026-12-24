@@ -116,7 +116,9 @@ function arrange(tasks) {
   const out = [];
   for (const m of milestones) {
     const kids = plain.filter((t) => t.milestoneId === m.id);
-    const spans = [m, ...kids].map(span).filter(Boolean);
+    // Un jalon va du début de sa première tâche à la fin de la dernière.
+    const dated = kids.map(span).filter(Boolean);
+    const spans = dated.length ? dated : [span(m)].filter(Boolean);
     out.push({
       t: m,
       // Un jalon n'est atteint que si toutes ses tâches le sont.
@@ -128,6 +130,8 @@ function arrange(tasks) {
   for (const t of plain) if (!ids.has(t.milestoneId)) out.push({ t, status: t.status, span: span(t) });
   return out;
 }
+
+export const isLate = (t) => t.status !== 'done' && !!t.due && t.due < store.todayISO();
 
 const statusLabel = (key) => store.TASK_STATUSES.find((s) => s.key === key)?.label || 'À faire';
 
@@ -193,7 +197,7 @@ function ganttSheet(project, list, progress) {
   for (const { t, status, span: sp, parent } of list) {
     const ms = !!t.milestone;
     const base = { line: LINE, ...(ms ? { bold: true, fill: '#f4f4f7' } : {}) };
-    const own = t.due || t.start ? toDay(t.due || t.start) : null;
+    const own = sp ? sp[1] : null; // le losange marque la fin du jalon
     rows.push({
       cells: [
         { v: `${ms ? '◆ ' : ''}${t.title}`, s: { ...base, ...(parent ? { indent: 2 } : {}) } },
@@ -232,16 +236,18 @@ function taskSheet(project, list) {
   const date = { line: LINE, fmt: DATE, align: 'center' };
   const day = (iso) => (iso ? serial(toDay(iso)) : null);
   const rows = [{ cells: ['Titre', 'Type', 'Jalon', 'Catégorie', 'Statut', 'Début', 'Échéance', 'Terminé le', 'Description'].map((v) => ({ v, s: HEAD })) }];
-  for (const { t, status, parent } of list) {
+  for (const { t, status, span: sp, parent } of list) {
+    const late = !t.milestone && isLate(t);
+    const dates = t.milestone && sp ? sp.map(serial) : [day(t.start), day(t.due)];
     rows.push({
       cells: [
         { v: t.title, s: { ...cell, wrap: true, ...(t.milestone ? { bold: true } : {}) } },
         { v: t.milestone ? 'Jalon' : 'Tâche', s: cell },
         { v: parent?.title || '', s: cell },
         { v: cat.get(t.categoryId) || '', s: cell },
-        { v: statusLabel(status), s: cell },
-        { v: day(t.start), s: date },
-        { v: day(t.due), s: date },
+        { v: late ? 'En retard' : statusLabel(status), s: late ? { ...cell, bold: true, color: '#d0342c' } : cell },
+        { v: dates[0], s: date },
+        { v: dates[1], s: date },
         { v: status === 'done' && t.doneAt ? day(isoLocal(t.doneAt)) : null, s: date },
         { v: t.notes || '', s: { ...cell, wrap: true } },
       ],
