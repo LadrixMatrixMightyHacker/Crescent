@@ -1,5 +1,5 @@
 // Éditeur de note : titre, paragraphes, cases à cocher, photos et fichiers.
-import { h, icon, debounce, formatSize, fullDate, compressImage, toast, confirmSheet, openViewer, openMenu, choiceSheet, passwordSheet } from './util.js';
+import { h, icon, debounce, formatSize, fullDate, compressImage, toast, confirmSheet, openViewer, openMenu, choiceSheet, passwordSheet, closeOutside } from './util.js';
 import * as store from './store.js';
 import * as lock from './lock.js';
 import { copyNote, exportNotes, FORMATS, hasStructure, textToBlocks, numbering, piecesToText, piecesToHTML, piecesFromHTML } from './export.js';
@@ -97,16 +97,23 @@ export function createEditor(note, { onBack, onDeleted, onChangeProject, onToPro
     photoInput, fileInput,
   );
 
-  // Sur téléphone, les outils sont dans une barre collée au-dessus du clavier.
+  // Sur téléphone, les outils sont dans une barre fixe en haut, sous l'en-tête.
   const kbBar = h('div', { class: 'kb-bar' }, ...toolset(true));
   const vv = window.visualViewport;
-  function placeBar() {
+  const phone = window.matchMedia('(max-width: 899px)');
+  // Clavier ouvert : la note occupe juste la partie visible de l'écran, pour que
+  // les outils restent en haut et que le texte ne passe pas sous le clavier.
+  function fitScreen() {
     if (!vv) return;
-    const offset = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
-    kbBar.style.transform = offset ? `translateY(${-offset}px)` : '';
+    const keyboard = phone.matches && vv.scale < 1.05 && root.contains(document.activeElement) && window.innerHeight - vv.height > 80;
+    const height = keyboard ? `${vv.height}px` : '';
+    const resized = root.style.height !== height;
+    root.style.height = height;
+    root.style.transform = keyboard && vv.offsetTop > 0 ? `translateY(${vv.offsetTop}px)` : '';
+    if (resized && keyboard && document.activeElement === blocksEl) showCaret();
   }
-  vv?.addEventListener('resize', placeBar);
-  vv?.addEventListener('scroll', placeBar);
+  vv?.addEventListener('resize', fitScreen);
+  vv?.addEventListener('scroll', fitScreen);
 
   /* ----- Corps ----- */
   const meta = h('div', { class: 'editor-meta' }, `Modifiée le ${fullDate(note.updatedAt)}`);
@@ -136,7 +143,9 @@ export function createEditor(note, { onBack, onDeleted, onChangeProject, onToPro
   });
 
   const badges = h('div', { class: 'editor-badges' });
-  const root = h('div', { class: 'editor' }, header, h('div', { class: 'editor-scroll' }, h('div', { class: 'editor-page' }, meta, badges, title, blocksEl)), kbBar);
+  const root = h('div', { class: 'editor' }, header, kbBar, h('div', { class: 'editor-scroll' }, h('div', { class: 'editor-page' }, meta, badges, title, blocksEl)));
+  root.addEventListener('focusin', fitScreen);
+  root.addEventListener('focusout', () => setTimeout(fitScreen)); // le clavier peut se fermer sans prévenir
 
   function renderBadges() {
     badges.replaceChildren(...[
@@ -271,7 +280,7 @@ export function createEditor(note, { onBack, onDeleted, onChangeProject, onToPro
     setCaret({ i, off: pos === 'end' ? len : Math.min(pos, len) });
   }
 
-  // Garde le curseur visible, au-dessus du clavier et de la barre d'outils.
+  // Garde le curseur visible, au-dessus du clavier.
   function showCaret() {
     const box = blocksEl.closest('.editor-scroll');
     const s = window.getSelection();
@@ -280,7 +289,7 @@ export function createEditor(note, { onBack, onDeleted, onChangeProject, onToPro
     const node = r.startContainer;
     const rect = r.getClientRects()[0] || (node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement).getBoundingClientRect();
     const view = box.getBoundingClientRect();
-    const bottom = Math.min(view.bottom, vv ? vv.offsetTop + vv.height : Infinity) - (kbBar.offsetHeight + 12);
+    const bottom = Math.min(view.bottom, vv ? vv.offsetTop + vv.height : Infinity) - 12;
     if (rect.bottom > bottom) box.scrollTop += rect.bottom - bottom;
     else if (rect.top < view.top + 8) box.scrollTop -= view.top + 8 - rect.top;
   }
@@ -536,7 +545,7 @@ export function createEditor(note, { onBack, onDeleted, onChangeProject, onToPro
       touch();
       close();
     };
-    const overlay = h('div', { class: 'overlay', onclick: (e) => { if (e.target === overlay) close(); } },
+    const overlay = h('div', { class: 'overlay' },
       h('form', {
         class: 'sheet', role: 'dialog', 'aria-modal': 'true',
         onsubmit: (e) => {
@@ -561,6 +570,7 @@ export function createEditor(note, { onBack, onDeleted, onChangeProject, onToPro
         h('button', { class: 'btn btn-primary', type: 'submit' }, 'Enregistrer'),
       )),
     );
+    closeOutside(overlay, close);
     document.body.append(overlay);
     (b.start ? due : start).focus();
   }
@@ -570,7 +580,7 @@ export function createEditor(note, { onBack, onDeleted, onChangeProject, onToPro
     const due = h('input', { class: 'field', type: 'date', value: b.due || '' });
     const done = h('input', { type: 'checkbox', checked: !!b.done });
     const close = () => overlay.remove();
-    const overlay = h('div', { class: 'overlay', onclick: (e) => { if (e.target === overlay) close(); } },
+    const overlay = h('div', { class: 'overlay' },
       h('form', {
         class: 'sheet', role: 'dialog', 'aria-modal': 'true',
         onsubmit: (e) => {
@@ -598,6 +608,7 @@ export function createEditor(note, { onBack, onDeleted, onChangeProject, onToPro
         h('button', { class: 'btn btn-primary', type: 'submit' }, 'Enregistrer'),
       )),
     );
+    closeOutside(overlay, close);
     document.body.append(overlay);
     if (!dates.auto) due.focus();
   }
@@ -1191,7 +1202,7 @@ export function createEditor(note, { onBack, onDeleted, onChangeProject, onToPro
   return {
     el: root,
     note,
-    isDirty: () => dirty || document.activeElement?.closest?.('.editor') === root,
+    isDirty: () => dirty || document.activeElement?.closest?.('.editor') === root || !!document.querySelector('.overlay'),
     focusStart() {
       if (!note.title && store.isEmptyNote(note)) title.focus();
     },
@@ -1199,8 +1210,8 @@ export function createEditor(note, { onBack, onDeleted, onChangeProject, onToPro
       document.removeEventListener('visibilitychange', onHide);
       document.removeEventListener('selectionchange', onSelection);
       undoToast?.remove();
-      vv?.removeEventListener('resize', placeBar);
-      vv?.removeEventListener('scroll', placeBar);
+      vv?.removeEventListener('resize', fitScreen);
+      vv?.removeEventListener('scroll', fitScreen);
       if (deleted) return;
       const hasFiles = note.blocks.some((b) => !isTextual(b));
       if (store.isEmptyNote(note) && !hasFiles) {

@@ -187,6 +187,19 @@ export function toast(message, { action, onAction, duration = 3500 } = {}) {
   return el;
 }
 
+// Fenêtre de saisie : un toucher à côté la ferme, sauf si on a déjà rempli
+// quelque chose (sur téléphone, ce toucher sert souvent à fermer le calendrier).
+export function closeOutside(overlay, close) {
+  let filled = false;
+  const mark = () => { filled = true; };
+  overlay.addEventListener('input', mark);
+  overlay.addEventListener('change', mark);
+  overlay.addEventListener('click', (e) => {
+    if (e.target.closest('.segmented button')) mark();
+    if (e.target === overlay && !filled) close();
+  });
+}
+
 export function confirmSheet({ title, message, confirm = 'Confirmer', danger = false }) {
   return new Promise((resolve) => {
     const close = (v) => { overlay.remove(); resolve(v); };

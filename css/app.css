@@ -501,7 +501,7 @@ a.card:hover { border-color: var(--line-2); background: #121214; }
   .notes-view.has-note { height: 100%; }
   .notes-editor-pane { height: 100%; }
 
-  .editor-bar { padding: calc(8px + var(--safe-top)) 8px 8px; gap: 2px; }
+  .editor-bar { padding: calc(8px + var(--safe-top)) 8px 4px; gap: 2px; border-bottom: 0; }
   .editor-bar .back-btn { display: inline-flex; }
   .tool { border: 0; padding: 0 10px; height: 44px; }
   .tool > span:not(.icon) { display: none; }
@@ -509,10 +509,8 @@ a.card:hover { border-color: var(--line-2); background: #121214; }
   .editor-bar .icon-btn { width: 40px; }
   .editor-bar .tools { display: none; }
   .kb-bar {
-    display: flex; align-items: center; gap: 2px; position: fixed; left: 0; right: 0; bottom: 0; z-index: 35;
-    padding: 6px 8px calc(6px + var(--safe-bottom)); background: rgba(18, 18, 20, 0.97);
-    border-top: 1px solid var(--line); overflow-x: auto; -webkit-overflow-scrolling: touch;
-    backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+    display: flex; align-items: center; gap: 2px; flex: none; padding: 4px 8px; background: var(--bg);
+    border-bottom: 1px solid var(--line); overflow-x: auto; -webkit-overflow-scrolling: touch;
   }
   .kb-bar .tool { flex: none; height: 42px; min-width: 42px; justify-content: center; color: var(--text); }
   .kb-bar .tool-sep { margin: 8px 2px; }
@@ -533,9 +531,9 @@ a.card:hover { border-color: var(--line-2); background: #121214; }
 
   .sheet { align-self: flex-end; margin-bottom: var(--safe-bottom); }
   .toasts { bottom: calc(var(--tabbar) + var(--safe-bottom) + 92px); }
-  body.editing .toasts { bottom: calc(70px + var(--safe-bottom)); }
+  body.editing .toasts { bottom: calc(18px + var(--safe-bottom)); }
   .offline-pill { left: 16px; right: auto; bottom: calc(var(--tabbar) + var(--safe-bottom) + 34px); }
-  body.editing .offline-pill { bottom: calc(66px + var(--safe-bottom)); }
+  body.editing .offline-pill { bottom: calc(14px + var(--safe-bottom)); }
 }
 
 /* Champs secrets et case « Afficher » */
