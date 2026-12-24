@@ -969,3 +969,24 @@ button.state-chip { cursor: pointer; }
   .ms-list-head .ms-name { white-space: normal; }
   .ms-list .task-card { padding: 12px 0; }
 }
+/* Ligne d'ajout : date et statut en un toucher */
+.quick-more { display: none; }
+.quick.open .quick-more { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding: 10px 0 6px; }
+.quick-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.quick-chip {
+  position: relative; display: inline-flex; align-items: center; height: 34px; padding: 0 12px; border-radius: 99px;
+  border: 1px solid var(--line-2); color: var(--muted); font-size: 14px; white-space: nowrap; cursor: pointer;
+}
+.quick-chip:hover { color: var(--text); }
+.quick-chip.on { background: var(--accent); color: var(--accent-text); border-color: var(--accent); font-weight: 600; }
+.quick-date:focus-within { outline: 2px solid var(--muted); outline-offset: 2px; }
+.quick-date input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; font-size: 16px; }
+.quick-submit { height: 38px; justify-content: center; }
+.quick-submit:disabled { opacity: 0.4; cursor: default; }
+@media (min-width: 900px) { .ms-list .quick.open .quick-more { padding-left: 36px; } }
+@media (max-width: 899px) {
+  .quick { scroll-margin-bottom: calc(var(--tabbar) + var(--safe-bottom) + 14px); }
+  .quick-chip { height: 40px; padding: 0 14px; }
+  .quick-submit { width: 100%; height: 44px; }
+  body[data-view='tasks']:has(.quick.open) .fab { display: none; }
+}

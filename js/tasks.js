@@ -307,13 +307,10 @@ export async function renderBoard(container, { filter, onFilter, header }) {
     } else {
       list = h('div', { class: 'col-list' }, ...inCol.map(card));
     }
-    const quick = h('input', { class: 'quick-add', placeholder: '+ Ajouter une tâche', 'aria-label': `Ajouter une tâche dans ${c.label}` });
-    quick.addEventListener('keydown', async (e) => {
-      if (e.key !== 'Enter' || !quick.value.trim()) return;
-      e.preventDefault();
-      await store.createTask({ title: quick.value.trim(), ...defaults, ...c.fields });
-      await refresh();
-      container.querySelector(`.col[data-key="${c.key}"] .quick-add`)?.focus();
+    const quick = quickAdd(`${modeKey}:${c.key}`, {
+      label: `Ajouter une tâche dans ${c.label}`,
+      withDoing: mode !== 'status',
+      onAdd: async (fields) => { await store.createTask({ ...fields, ...defaults, ...c.fields }); await refresh(); },
     });
     const open = inCol.filter((t) => t.status !== 'done').length;
     const foldKey = c.ms ? c.key : `none:${filter}`;
@@ -354,6 +351,8 @@ export async function renderBoard(container, { filter, onFilter, header }) {
     return col;
   }));
 
+  // Un redessin (synchronisation, case cochée) ne doit pas interrompre une saisie en cours.
+  const typing = container.contains(document.activeElement) ? document.activeElement.closest('.quick')?.dataset.quick : null;
   container.replaceChildren(h('div', { class: 'page tasks-page' },
     header(async () => { if (await taskSheet(null, defaults)) refresh(); }),
     chipsBar,
@@ -362,6 +361,64 @@ export async function renderBoard(container, { filter, onFilter, header }) {
     tabs,
     board,
   ));
+  if (typing) [...container.querySelectorAll('.quick')].find((q) => q.dataset.quick === typing)?.querySelector('.quick-add').focus({ preventScroll: true });
+}
+
+/* ---------- Ligne d'ajout : titre, puis date et statut en un toucher ---------- */
+
+const drafts = new Map(); // saisies en cours, pour qu'un redessin ne les efface pas
+
+function quickAdd(key, { label, withDoing, onAdd }) {
+  const draft = drafts.get(key) || { title: '', due: null, doing: false };
+  const today = store.todayISO();
+  const presets = [['Aujourd’hui', today], ['Demain', addDays(today, 1)], ['Dans 7 jours', addDays(today, 7)]];
+  const keep = () => { if (draft.title || draft.due || draft.doing) drafts.set(key, draft); else drafts.delete(key); };
+
+  const input = h('input', { class: 'quick-add', placeholder: '+ Ajouter une tâche', 'aria-label': label, value: draft.title, enterkeyhint: 'done' });
+  // Garder le curseur dans le titre : le clavier du téléphone reste ouvert.
+  const chip = (text, onclick) => h('button', { class: 'quick-chip', type: 'button', onpointerdown: (e) => e.preventDefault(), onmousedown: (e) => e.preventDefault(), onclick: () => { onclick(); keep(); paint(); } }, text);
+  const dayChips = presets.map(([text, iso]) => [chip(text, () => { draft.due = draft.due === iso ? null : iso; }), iso]);
+  const date = h('input', { type: 'date', 'aria-label': 'Choisir une autre échéance' });
+  const dateText = h('span', {});
+  const dateChip = h('label', { class: 'quick-chip quick-date' }, dateText, date);
+  date.addEventListener('click', () => { try { date.showPicker?.(); } catch { /* le navigateur ouvre son propre choix */ } });
+  date.addEventListener('change', () => { draft.due = date.value || null; keep(); paint(); });
+  const doing = withDoing ? chip('En cours', () => { draft.doing = !draft.doing; }) : null;
+  const add = h('button', { class: 'btn btn-primary quick-submit', type: 'button', onpointerdown: (e) => e.preventDefault(), onmousedown: (e) => e.preventDefault(), onclick: () => submit() }, 'Ajouter');
+  const el = h('div', { class: 'quick', dataset: { quick: key } }, input,
+    h('div', { class: 'quick-more' }, h('div', { class: 'quick-chips' }, ...dayChips.map(([b]) => b), dateChip, doing), add));
+
+  const press = (b, on) => { b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); };
+  function paint() {
+    for (const [b, iso] of dayChips) press(b, draft.due === iso);
+    const custom = !!draft.due && !presets.some(([, iso]) => iso === draft.due);
+    dateChip.classList.toggle('on', custom);
+    dateText.textContent = custom ? dayLabel(draft.due) : 'Date…';
+    date.value = draft.due || '';
+    if (doing) press(doing, draft.doing);
+    add.disabled = !draft.title.trim();
+    el.classList.toggle('open', drafts.has(key) || el.contains(document.activeElement));
+  }
+  let busy = false;
+  async function submit() {
+    const title = draft.title.trim();
+    if (!title || busy) return;
+    busy = true;
+    const fields = { title, due: draft.due, status: draft.doing ? 'doing' : 'todo' };
+    input.focus({ preventScroll: true });
+    drafts.delete(key);
+    await onAdd(fields);
+  }
+  input.addEventListener('input', () => { draft.title = input.value; keep(); paint(); });
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); submit(); } });
+  el.addEventListener('focusin', () => {
+    const wasOpen = el.classList.contains('open');
+    paint();
+    if (!wasOpen) el.scrollIntoView({ block: 'nearest' }); // les boutons ne restent pas cachés sous la barre du bas
+  });
+  el.addEventListener('focusout', () => setTimeout(paint));
+  paint();
+  return el;
 }
 
 // En-tête d'un jalon : losange, titre, date ; un clic ouvre le jalon.
