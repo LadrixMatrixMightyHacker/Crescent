@@ -38,6 +38,10 @@ export function dayLabel(iso) {
   return `${d.getDate()} ${MONTHS[d.getMonth()]}${same ? '' : ` ${d.getFullYear()}`}`;
 }
 
+export function rangeLabel(start, due) {
+  return start && due && start !== due ? `${dayLabel(start)} → ${dayLabel(due)}` : dayLabel(due || start);
+}
+
 // État de l'échéance : 'late', 'today', 'soon' (≤ 3 jours) ou ''.
 export function dueState(task) {
   if (!task.due || task.status === 'done') return '';
@@ -52,7 +56,7 @@ function dateChip(task) {
   if (!task.due && !task.start) return null;
   const st = dueState(task);
   const text = task.due
-    ? (task.start && task.start !== task.due ? `${dayLabel(task.start)} → ${dayLabel(task.due)}` : dayLabel(task.due))
+    ? rangeLabel(task.start, task.due)
     : `Début ${dayLabel(task.start).toLowerCase()}`;
   return h('span', { class: `chip date-chip ${st}` }, icon('today'), text);
 }
@@ -154,6 +158,17 @@ export function taskSheet(task = null, defaults = {}) {
     project.addEventListener('change', paintCats);
     project.addEventListener('change', paintMs);
     milestone.addEventListener('change', paintMs);
+    // Un jalon dont les tâches sont datées suit leurs dates : rien à saisir.
+    const auto = t.milestone && t.id ? store.milestoneDates(t, allTasks) : null;
+    const isAuto = () => !!auto?.auto && milestone.checked;
+    const dateRow = h('div', { class: 'date-row' },
+      h('label', {}, h('span', { class: 'section-label' }, 'Début'), start),
+      h('label', {}, h('span', { class: 'section-label' }, 'Échéance'), due));
+    const autoRow = auto?.auto ? h('div', { class: 'stack-tight ms-auto' }, h('div', { class: 'section-label' }, 'Dates'),
+      h('p', {}, rangeLabel(auto.start, auto.due)),
+      h('p', { class: 'muted small' }, 'Automatiques : du début de la première tâche du jalon à la fin de la dernière.')) : null;
+    const paintDates = () => { dateRow.hidden = isAuto(); if (autoRow) autoRow.hidden = !isAuto(); };
+    milestone.addEventListener('change', paintDates);
     const notes = h('textarea', { class: 'field', rows: '3', placeholder: 'Description, liens…' });
     notes.value = t.notes || '';
     const err = h('p', { class: 'form-error', hidden: true });
@@ -167,7 +182,7 @@ export function taskSheet(task = null, defaults = {}) {
         err.hidden = false;
         return;
       }
-      if (milestone.checked && !due.value && !start.value) {
+      if (milestone.checked && !fromHeading && !isAuto() && !due.value && !start.value) {
         err.textContent = 'Un jalon a besoin d’une date (l’échéance).';
         err.hidden = false;
         return;
@@ -197,10 +212,8 @@ export function taskSheet(task = null, defaults = {}) {
         msWrap,
         t.noteId ? h('p', { class: 'muted small linked-note' }, icon('notes'), fromHeading ? 'Titre de la note principale : jalon lié à la note. ' : 'Case à cocher d’une note : le titre, la case, les dates et la catégorie restent liés. ',
           h('a', { class: 'link', href: t.projectId ? `#/projects/${t.projectId}/${t.noteId}` : `#/notes/${t.noteId}`, onclick: () => close(false) }, 'Ouvrir la note')) : null,
-        h('div', { class: 'date-row' },
-          h('label', {}, h('span', { class: 'section-label' }, 'Début'), start),
-          h('label', {}, h('span', { class: 'section-label' }, 'Échéance'), due),
-        ),
+        dateRow,
+        autoRow,
         h('label', { class: 'reveal' }, milestone, 'Jalon : une date clé, affichée en losange sur le Gantt'),
         h('div', { class: 'section-label' }, 'Description'), notes,
         err,
@@ -215,6 +228,7 @@ export function taskSheet(task = null, defaults = {}) {
     document.body.append(overlay);
     paintCats();
     paintMs();
+    paintDates();
     if (isNew) title.focus();
   });
 }
@@ -255,7 +269,6 @@ export async function renderBoard(container, { project, header }) {
   let mode = viewMode[filter] || (cats.length ? 'cat' : 'status');
   if (!modes.some(([k]) => k === mode)) mode = 'status';
   // Un jalon n'est barré que s'il est « Fait » et qu'il ne lui reste aucune tâche ouverte.
-  const reached = (m) => store.milestoneReached(m, tasks);
   const msOf = (t) => (msIds.has(t.milestoneId) ? t.milestoneId : null);
 
   const prog = store.progress(tasks);
@@ -305,7 +318,7 @@ export async function renderBoard(container, { project, header }) {
       const parts = [];
       for (const m of milestones) {
         const mine = inCol.filter((t) => !t.milestone && msOf(t) === m.id);
-        if (mine.length || m.status === c.key) parts.push(msHead(m, refresh, [], reached(m)), ...mine.map(card));
+        if (mine.length || m.status === c.key) parts.push(msHead(m, refresh, [], tasks), ...mine.map(card));
       }
       const loose = inCol.filter((t) => !t.milestone && !msOf(t));
       if (loose.length) parts.push(h('div', { class: 'ms-group-head plain' }, h('span', { class: 'ms-name' }, 'Sans jalon')), ...loose.map(card));
@@ -324,7 +337,7 @@ export async function renderBoard(container, { project, header }) {
     const toggleFold = () => { toggleKey(foldKey); refresh(); };
     const shown = grouped ? inCol.filter((t) => !t.milestone).length : inCol.length;
     const col = h('section', { class: `col col-${c.key} ${c.key === mobileCol[modeKey] ? 'show' : ''}`, dataset: { key: c.key } },
-      asList ? msListHead(c, inCol, { closed, toggleFold, refresh, reached: !!c.ms && reached(c.ms) })
+      asList ? msListHead(c, inCol, { closed, toggleFold, refresh, tasks })
         : h('div', { class: 'col-head' }, h('h2', {}, c.label), h('span', { class: 'count' }, mode === 'status' ? String(shown) : `${open}/${inCol.length}`)),
       closed ? null : list,
       closed || c.key === 'done' ? null : quick,
@@ -385,7 +398,7 @@ export async function renderAllTasks(container, { header, projectHref }) {
       const mine = inCol.filter((t) => t.milestoneId === m.id);
       // Un jalon encore sans tâche reste visible dans la colonne de son propre statut.
       const empty = m.status === status && !g.tasks.some((t) => !t.milestone && t.milestoneId === m.id);
-      if (mine.length || empty) parts.push(msHead(m, refresh, [], store.milestoneReached(m, g.tasks)), ...mine.map(card));
+      if (mine.length || empty) parts.push(msHead(m, refresh, [], g.tasks), ...mine.map(card));
     }
     const loose = inCol.filter((t) => !msIds.has(t.milestoneId));
     if (loose.length && parts.length) parts.push(h('div', { class: 'ms-group-head plain' }, h('span', { class: 'ms-name' }, 'Sans jalon')));
@@ -515,25 +528,26 @@ function quickAdd(key, { label, withDoing, projects, onAdd }) {
 }
 
 // En-tête d'un jalon : losange, titre, date ; un clic ouvre le jalon.
-function msMeta(m, list) {
+function msMeta(m, list, tasks) {
+  const d = store.milestoneDates(m, tasks);
   const done = list.filter((t) => t.status === 'done').length;
   return [
-    m.due || m.start ? h('span', { class: `ms-date-chip ${dueState(m)}` }, dayLabel(m.due || m.start)) : null,
+    d.due || d.start ? h('span', { class: `ms-date-chip ${dueState({ due: d.due, status: d.open ? 'todo' : 'done' })}` }, rangeLabel(d.start, d.due)) : null,
     list.length ? h('span', { class: 'count' }, `${done}/${list.length}`) : null,
   ];
 }
 
-function msHead(m, refresh, list, reached) {
-  return h('button', { class: `ms-group-head ${reached ? 'reached' : ''}`, title: 'Ouvrir le jalon', onclick: async () => { if (await taskSheet(m)) refresh(); } },
-    h('span', { class: 'msd' }, '◆'), h('span', { class: 'ms-name' }, m.title), ...msMeta(m, list));
+function msHead(m, refresh, list, tasks) {
+  return h('button', { class: `ms-group-head ${store.milestoneReached(m, tasks) ? 'reached' : ''}`, title: 'Ouvrir le jalon', onclick: async () => { if (await taskSheet(m)) refresh(); } },
+    h('span', { class: 'msd' }, '◆'), h('span', { class: 'ms-name' }, m.title), ...msMeta(m, list, tasks));
 }
 
 // Vue par jalon : flèche pour replier, puis le jalon (un clic l'ouvre), sa date et son avancement.
-function msListHead(c, list, { closed, toggleFold, refresh, reached }) {
+function msListHead(c, list, { closed, toggleFold, refresh, tasks }) {
   const label = `${closed ? 'Déplier' : 'Replier'} « ${c.label} »`;
   return h('div', { class: 'ms-list-head' },
     h('button', { class: `gfold ${closed ? 'closed' : ''}`, type: 'button', title: closed ? 'Déplier' : 'Replier', 'aria-label': label, 'aria-expanded': String(!closed), onclick: toggleFold }, icon('down')),
-    c.ms ? msHead(c.ms, refresh, list, reached)
+    c.ms ? msHead(c.ms, refresh, list, tasks)
       : h('div', { class: 'ms-group-head plain' }, h('span', { class: 'ms-name' }, c.label), h('span', { class: 'count' }, `${list.filter((t) => t.status === 'done').length}/${list.length}`)));
 }
 

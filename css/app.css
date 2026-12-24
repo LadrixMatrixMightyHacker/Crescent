@@ -1025,3 +1025,4 @@ a.proj-group-head:hover .ms-name { text-decoration: underline; text-underline-of
 .project-tasks-head .page-title > div { min-width: 0; }
 .project-tasks-head h1 { overflow-wrap: anywhere; }
 @media (max-width: 899px) { .project-tasks-head h1 { font-size: 22px; } }
+.gbar.milestone.auto { cursor: pointer; }

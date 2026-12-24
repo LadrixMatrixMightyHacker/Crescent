@@ -110,15 +110,16 @@ export async function renderGantt(container, { filter, onFilter, header }) {
   const msIds = new Set(tasks.filter((t) => t.milestone).map((t) => t.id));
   const kids = new Map(); // jalon -> toutes ses tâches
   const ext = new Map(); // jalon -> [début, fin] de ses tâches datées
-  const union = (x, y) => (!x ? y : !y ? x : [x[0] < y[0] ? x[0] : y[0], x[1] > y[1] ? x[1] : y[1]]);
   for (const t of tasks) {
     if (t.milestone || !msIds.has(t.milestoneId)) continue;
     if (!kids.has(t.milestoneId)) kids.set(t.milestoneId, []);
     kids.get(t.milestoneId).push(t);
-    const sp = span(t);
-    if (sp) ext.set(t.milestoneId, union(ext.get(t.milestoneId), sp));
   }
-  const rowSpan = (t) => (t.milestone ? union(span(t), ext.get(t.id)) : span(t));
+  for (const m of tasks) {
+    const d = kids.has(m.id) && store.milestoneDates(m, kids.get(m.id));
+    if (d?.auto) ext.set(m.id, [d.start, d.due]);
+  }
+  const rowSpan = (t) => ext.get(t.id) || span(t);
   const dated = tasks.filter(rowSpan);
   const undated = tasks.filter((t) => !rowSpan(t));
 
@@ -328,25 +329,22 @@ function rowLabel(t, refresh, fold) {
 }
 
 // Jalon avec des tâches : une barre du début de la première tâche à la fin de
-// la dernière (avec l'avancement), et le losange à sa date s'il en a une.
+// la dernière (avec l'avancement), et le losange à la fin. Ces dates suivent les
+// tâches : le losange ne se déplace pas à la main.
 function milestoneRow(t, project, origin, dayW, width, refresh, fold, ext, kids) {
-  const own = span(t);
   const reached = store.milestoneReached(t, kids);
   const done = kids.filter((k) => k.status === 'done').length;
   const pct = kids.length ? Math.round((done / kids.length) * 100) : 0;
   const x = dayIndex(ext[0], origin) * dayW;
   const w = (dayIndex(ext[1], origin) - dayIndex(ext[0], origin) + 1) * dayW;
-  const sum = h('div', { class: 'gbar summary ms-sum', style: `left:${x}px;width:${w}px`, title: `${t.title}\n${ext[0]} → ${ext[1]} · ${pct} %`, onclick: async () => { if (await taskSheet(t)) refresh(); } },
+  const tip = `${t.title}\n${ext[0]} → ${ext[1]} · ${pct} %`;
+  const open = async () => { if (await taskSheet(t)) refresh(); };
+  const sum = h('div', { class: 'gbar summary ms-sum', style: `left:${x}px;width:${w}px`, title: tip, onclick: open },
     h('span', { class: 'gfill', style: `width:${pct}%` }));
-  const late = t.status !== 'done' && t.due && t.due < store.todayISO();
-  const parts = [sum];
-  let labelX = (dayIndex(ext[1], origin) + 1) * dayW + 8;
-  if (own) {
-    const d = h('div', { class: `gbar milestone s-${t.status === 'done' && !reached ? 'todo' : t.status} ${late ? 'late' : ''}`, style: `left:${(dayIndex(own[1], origin) + 0.5) * dayW}px`, title: `${t.title}\nÉchéance : ${own[1]}` });
-    enableDrag(d, t, dayW, refresh);
-    parts.push(d);
-    labelX = Math.max(labelX, (dayIndex(own[1], origin) + 1) * dayW + 8);
-  }
+  const late = done < kids.length && ext[1] < store.todayISO();
+  const diamond = h('div', { class: `gbar milestone auto s-${t.status === 'done' && !reached ? 'todo' : t.status} ${late ? 'late' : ''}`, style: `left:${(dayIndex(ext[1], origin) + 0.5) * dayW}px`, title: tip, onclick: open });
+  const labelX = (dayIndex(ext[1], origin) + 1) * dayW + 8;
+  const parts = [sum, diamond];
   parts.push(h('span', { class: 'ms-label', style: `left:${labelX}px` }, `${t.title} · ${pct} %`));
   if (project) parts.forEach((el) => el.style?.setProperty('--pc', store.projectColor(project)));
   return h('div', { class: `grw task is-ms has-sum ${reached ? 'is-done' : ''}` },

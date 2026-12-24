@@ -348,7 +348,7 @@ function isTaskBlock(note, b) {
 function isMilestoneBlock(note, b) {
   return b.type === 'h1' && b.text.trim() && note.projectId && note.role === 'main';
 }
-const milestoneId = (blockId) => `ms-${blockId}`;
+export const milestoneId = (blockId) => `ms-${blockId}`;
 
 // Une tâche liée à un titre de la note principale : son jalon est imposé par la note.
 export function milestoneFromNote(task) {
@@ -368,6 +368,15 @@ export function sortMilestones(list) {
 export function milestoneReached(milestone, tasks) {
   return milestone.status === 'done'
     && !tasks.some((t) => !t.milestone && t.milestoneId === milestone.id && t.status !== 'done');
+}
+
+// Dates d'un jalon : du début de sa première tâche à la fin de sa dernière
+// (auto). Sa propre date ne sert que tant qu'aucune de ses tâches n'est datée.
+export function milestoneDates(milestone, tasks) {
+  const kids = tasks.filter((t) => !t.milestone && t.milestoneId === milestone.id);
+  const days = kids.flatMap((t) => [t.start, t.due]).filter(Boolean).sort();
+  if (days.length) return { start: days[0], due: days[days.length - 1], auto: true, open: kids.some((t) => t.status !== 'done') };
+  return { start: milestone.start || null, due: milestone.due || null, auto: false, open: milestone.status !== 'done' };
 }
 
 // Une fois : relie les cases à cocher déjà présentes à leur jalon.
