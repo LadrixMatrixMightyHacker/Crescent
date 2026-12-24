@@ -139,7 +139,7 @@ export async function renderGantt(container, { filter, onFilter, header }) {
     class: z.key === zoom ? 'active' : '', onclick: () => { zoom = z.key; refresh(); },
   }, z.label)));
 
-  // Bandeau compact : titre, filtres, zoom et boutons sur une seule ligne.
+  // Bandeau : titre, zoom et boutons ; sur PC, les projets ont leur propre ligne dessous.
   const hdr = header(async () => { if (await taskSheet(null, filter ? { projectId: filter, start: store.todayISO() } : { start: store.todayISO() })) refresh(); });
   const actions = hdr.querySelector('.header-actions');
   actions.prepend(full
