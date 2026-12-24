@@ -867,14 +867,7 @@ button.ms-group-head:hover .ms-name { text-decoration: underline; text-underline
 .ms-date-chip.late { color: var(--late); }
 .ms-date-chip.today, .ms-date-chip.soon { color: var(--today); }
 .reached .msd { color: var(--done); }
-.ms-group-head.reached .ms-name, .ms-col-head.reached h2 { color: var(--muted); text-decoration: line-through; }
-.ms-col-head { width: 100%; text-align: left; background: none; border: 0; color: inherit; cursor: pointer; }
-.ms-col-head h2 { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ms-mobile-head { display: none; }
-@media (max-width: 899px) {
-  .ms-mobile-head { display: block; margin-bottom: 10px; padding: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
-  .ms-mobile-head .ms-group-head { padding: 0; font-size: 15px; }
-}
+.ms-group-head.reached .ms-name { color: var(--muted); text-decoration: line-through; }
 .mode-bar button, .board-tabs button { white-space: nowrap; }
 @media (min-width: 900px) {
   .gantt-head .header-actions { gap: 8px; }
@@ -949,3 +942,30 @@ button.state-chip { cursor: pointer; }
 .choice .state-dot { width: 14px; height: 14px; margin: 0 4px; }
 .project-card.st-termine, .project-card.st-abandonne { opacity: 0.6; }
 .grw.group .gopen .state-dot { width: 8px; height: 8px; }
+
+/* ---------- 1.0.2 : tâches par jalon en liste, fiche de tâche sur téléphone ---------- */
+.ms-list { display: flex; flex-direction: column; gap: 14px; max-width: 980px; }
+.ms-list .col { min-height: 0; padding: 10px 14px; }
+.ms-list-head { display: flex; align-items: center; gap: 6px; }
+.ms-list-head .gfold { margin: 0; width: 32px; height: 32px; }
+.ms-list-head .ms-group-head { flex: 1; min-width: 0; min-height: 36px; margin: 0; padding: 0 4px 0 0; font-size: 16px; }
+.ms-list .col-list { gap: 0; }
+.ms-list .task-card { align-items: center; padding: 10px 4px; background: none; border: 0; border-top: 1px solid var(--line); border-radius: 0; }
+.ms-list .task-card:hover, .ms-list .task-card:focus-visible { background: var(--panel-2); }
+.ms-list .task-check { margin-top: 0; }
+.ms-list .quick-add { margin-top: 0; padding: 0 4px 0 36px; border: 0; border-top: 1px solid var(--line); border-radius: 0; }
+.ms-list .quick-add:focus { background: var(--panel-2); }
+.task-sheet > * { flex-shrink: 0; }
+.date-row label, .date-row .field { min-width: 0; }
+@media (min-width: 900px) {
+  .ms-list .task-body { display: flex; align-items: center; gap: 14px; }
+  .ms-list .task-title { flex: 1; min-width: 0; }
+  .ms-list .task-meta { flex: none; margin-top: 0; }
+}
+@media (max-width: 899px) {
+  .ms-list .col { padding: 6px 12px; }
+  .ms-list-head .gfold { width: 40px; height: 44px; margin-left: -8px; }
+  .ms-list-head .ms-group-head { min-height: 44px; }
+  .ms-list-head .ms-name { white-space: normal; }
+  .ms-list .task-card { padding: 12px 0; }
+}

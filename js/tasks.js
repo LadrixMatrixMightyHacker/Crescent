@@ -222,6 +222,8 @@ export function taskSheet(task = null, defaults = {}) {
 /* ---------- Tableau (onglet Tâches) ---------- */
 
 let mobileCol = {};
+const FOLD_KEY = 'crescent-tasks-fold'; // jalons repliés dans la liste, gardés sur l'appareil
+const readFold = () => { try { return new Set(JSON.parse(localStorage.getItem(FOLD_KEY) || '[]')); } catch { return new Set(); } };
 const viewMode = {}; // par projet : 'cat' (catégories), 'ms' (jalons) ou 'status'
 
 // filter : undefined = toutes, null = sans projet, sinon id de projet.
@@ -261,7 +263,7 @@ export async function renderBoard(container, { filter, onFilter, header }) {
     ? [...cats.map((c) => ({ key: c.id, label: c.name, has: (t) => t.categoryId === c.id, fields: { categoryId: c.id } })),
       { key: 'none', label: 'Sans catégorie', has: (t) => !known.has(t.categoryId), fields: { categoryId: null } }]
     : mode === 'ms'
-      // Une colonne par jalon : le jalon est l'en-tête, ses tâches dessous.
+      // Une section par jalon, l'une sous l'autre : le jalon est l'en-tête, ses tâches dessous.
       ? [...milestones.map((m) => ({ key: m.id, label: m.title, ms: m, has: (t) => !t.milestone && msOf(t) === m.id, fields: { milestoneId: m.id } })),
         { key: 'none', label: 'Sans jalon', has: (t) => !t.milestone && !msOf(t), fields: { milestoneId: null } }]
       : STATUS.map((st) => ({ key: st.key, label: st.label, has: (t) => t.status === st.key, fields: { status: st.key }, status: st.key }));
@@ -270,7 +272,10 @@ export async function renderBoard(container, { filter, onFilter, header }) {
   const modeKey = `${filter}:${mode}`;
   if (!columns.some((c) => c.key === mobileCol[modeKey])) mobileCol[modeKey] = columns[0].key;
 
-  const tabs = h('div', { class: `board-tabs segmented ${columns.length > 3 || mode === 'ms' ? 'scroll' : ''}` }, ...columns.map((c) => h('button', {
+  // Les jalons se lisent en liste verticale : pas d'onglets sur téléphone.
+  const asList = mode === 'ms';
+  const folded = readFold();
+  const tabs = asList ? null : h('div', { class: `board-tabs segmented ${columns.length > 3 ? 'scroll' : ''}` }, ...columns.map((c) => h('button', {
     class: c.key === mobileCol[modeKey] ? 'active' : '', dataset: { key: c.key },
     onclick: () => {
       mobileCol[modeKey] = c.key;
@@ -283,7 +288,7 @@ export async function renderBoard(container, { filter, onFilter, header }) {
   const sortTasks = (a, b) => ((a.status === 'done') - (b.status === 'done'))
     || (a.status === 'done' ? (b.doneAt || 0) - (a.doneAt || 0) : 0)
     || (a.due || '9999').localeCompare(b.due || '9999') || (a.order - b.order);
-  const board = h('div', { class: `board ${columns.length > 3 ? 'many' : ''}` }, ...columns.map((c) => {
+  const board = h('div', { class: asList ? 'ms-list' : `board ${columns.length > 3 ? 'many' : ''}` }, ...columns.map((c) => {
     const inCol = tasks.filter(c.has).sort(sortTasks);
     const card = (t) => taskCard(t, projects, { onChange: refresh, showProject: !filter, draggable: true, statusChip: mode !== 'status' });
     let list;
@@ -309,13 +314,20 @@ export async function renderBoard(container, { filter, onFilter, header }) {
       container.querySelector(`.col[data-key="${c.key}"] .quick-add`)?.focus();
     });
     const open = inCol.filter((t) => t.status !== 'done').length;
+    const foldKey = c.ms ? c.key : `none:${filter}`;
+    const closed = asList && folded.has(foldKey);
+    const toggleFold = () => {
+      const cur = readFold();
+      if (cur.has(foldKey)) cur.delete(foldKey); else cur.add(foldKey);
+      localStorage.setItem(FOLD_KEY, JSON.stringify([...cur]));
+      refresh();
+    };
     const shown = grouped ? inCol.filter((t) => !t.milestone).length : inCol.length;
     const col = h('section', { class: `col col-${c.key} ${c.key === mobileCol[modeKey] ? 'show' : ''}`, dataset: { key: c.key } },
-      c.ms ? msColHead(c.ms, refresh, open, inCol.length)
+      asList ? msListHead(c, inCol, { closed, toggleFold, refresh })
         : h('div', { class: 'col-head' }, h('h2', {}, c.label), h('span', { class: 'count' }, mode === 'status' ? String(shown) : `${open}/${inCol.length}`)),
-      c.ms ? h('div', { class: 'ms-mobile-head' }, msHead(c.ms, refresh, inCol)) : null,
-      list,
-      c.key === 'done' ? null : quick,
+      closed ? null : list,
+      closed || c.key === 'done' ? null : quick,
     );
     col.addEventListener('dragover', (e) => { e.preventDefault(); col.classList.add('over'); });
     col.addEventListener('dragleave', (e) => { if (!col.contains(e.relatedTarget)) col.classList.remove('over'); });
@@ -364,11 +376,13 @@ function msHead(m, refresh, list) {
     h('span', { class: 'msd' }, '◆'), h('span', { class: 'ms-name' }, m.title), ...msMeta(m, list));
 }
 
-function msColHead(m, refresh, open, total) {
-  return h('button', { class: `col-head ms-col-head ${m.status === 'done' ? 'reached' : ''}`, title: 'Ouvrir le jalon', onclick: async () => { if (await taskSheet(m)) refresh(); } },
-    h('span', { class: 'msd' }, '◆'), h('h2', {}, m.title),
-    m.due || m.start ? h('span', { class: `ms-date-chip ${dueState(m)}` }, dayLabel(m.due || m.start)) : null,
-    h('span', { class: 'count' }, `${open}/${total}`));
+// Vue par jalon : flèche pour replier, puis le jalon (un clic l'ouvre), sa date et son avancement.
+function msListHead(c, list, { closed, toggleFold, refresh }) {
+  const label = `${closed ? 'Déplier' : 'Replier'} « ${c.label} »`;
+  return h('div', { class: 'ms-list-head' },
+    h('button', { class: `gfold ${closed ? 'closed' : ''}`, type: 'button', title: closed ? 'Déplier' : 'Replier', 'aria-label': label, 'aria-expanded': String(!closed), onclick: toggleFold }, icon('down')),
+    c.ms ? msHead(c.ms, refresh, list)
+      : h('div', { class: 'ms-group-head plain' }, h('span', { class: 'ms-name' }, c.label), h('span', { class: 'count' }, `${list.filter((t) => t.status === 'done').length}/${list.length}`)));
 }
 
 export function progressBar(pct, project) {
