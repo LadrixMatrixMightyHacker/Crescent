@@ -104,7 +104,7 @@ function taskCard(task, projects, { onChange, showProject = true, draggable = fa
       task.milestone ? h('span', { class: 'chip', title: 'Jalon' }, '◆ Jalon') : null,
       dateChip(task),
       task.notes ? h('span', { class: 'chip', title: 'Description' }, icon('text')) : null,
-      task.noteId ? h('span', { class: 'chip', title: 'Case à cocher d’une note' }, icon('notes')) : null,
+      task.noteId && !task.mainNote ? h('span', { class: 'chip', title: 'Case à cocher d’une note' }, icon('notes')) : null,
     ),
   ),
   draggable && !done ? h('button', { class: 'task-next', title: `Passer à « ${statusLabel(NEXT[task.status])} »`, 'aria-label': `Passer à ${statusLabel(NEXT[task.status])}`, onclick: advance }, icon('back')) : null,
@@ -257,7 +257,7 @@ export function taskSheet(task = null, defaults = {}) {
 let mobileCol = {};
 const FOLD_KEY = 'crescent-tasks-fold'; // jalons repliés dans la liste, gardés sur l'appareil
 const readFold = () => { try { return new Set(JSON.parse(localStorage.getItem(FOLD_KEY) || '[]')); } catch { return new Set(); } };
-const viewMode = {}; // par projet : 'cat' (catégories), 'ms' (jalons) ou 'status'
+const viewMode = {}; // par projet : 'ms' (jalons) ou 'status'
 
 function toggleKey(key) {
   const cur = readFold();
@@ -273,7 +273,7 @@ const sortTasks = (a, b) => ((a.status === 'done') - (b.status === 'done'))
 function mount(container, ...content) {
   const typing = container.contains(document.activeElement) ? document.activeElement.closest('.quick')?.dataset.quick : null;
   container.replaceChildren(h('div', { class: 'page tasks-page' }, ...content));
-  if (typing) [...container.querySelectorAll('.quick')].find((q) => q.dataset.quick === typing)?.querySelector('.quick-add').focus({ preventScroll: true });
+  if (typing) [...container.querySelectorAll('.quick')].find((q) => q.dataset.quick === typing)?.focusTitle();
 }
 
 export async function renderBoard(container, { project, header }) {
@@ -281,14 +281,16 @@ export async function renderBoard(container, { project, header }) {
   const projects = new Map([[project.id, project]]);
   const tasks = await store.listTasks({ projectId: filter });
   const refresh = () => renderBoard(container, { project, header });
-  const cats = project.categories || [];
   const milestones = store.sortMilestones(tasks);
   const msIds = new Set(milestones.map((m) => m.id));
-  const modes = [cats.length ? ['cat', 'Par catégorie'] : null, milestones.length ? ['ms', 'Par jalon'] : null, ['status', 'Par statut']].filter(Boolean);
-  let mode = viewMode[filter] || (cats.length ? 'cat' : 'status');
-  if (!modes.some(([k]) => k === mode)) mode = 'status';
-  // Un jalon n'est barré que s'il est « Fait » et qu'il ne lui reste aucune tâche ouverte.
+  const modes = [milestones.length ? ['ms', 'Par jalon'] : null, ['status', 'Par statut']].filter(Boolean);
+  const mode = milestones.length ? viewMode[filter] || 'ms' : 'status';
   const msOf = (t) => (msIds.has(t.milestoneId) ? t.milestoneId : null);
+  // Par jalon : seulement ce qui reste à faire. Un jalon dont toutes les tâches sont faites est fait.
+  const msDone = (m) => {
+    const kids = tasks.filter((t) => !t.milestone && t.milestoneId === m.id);
+    return kids.length ? kids.every((t) => t.status === 'done') : m.status === 'done';
+  };
 
   const prog = store.progress(tasks);
   const modeBar = modes.length > 1 ? h('div', { class: 'segmented mode-bar' }, ...modes.map(([k, label]) => h('button', {
@@ -300,16 +302,11 @@ export async function renderBoard(container, { project, header }) {
       modeBar)
     : null;
 
-  // Colonnes : les statuts, ou les catégories du projet (+ « Sans catégorie »).
-  const known = new Set(cats.map((c) => c.id));
-  const columns = mode === 'cat'
-    ? [...cats.map((c) => ({ key: c.id, label: c.name, has: (t) => t.categoryId === c.id, fields: { categoryId: c.id } })),
-      { key: 'none', label: 'Sans catégorie', has: (t) => !known.has(t.categoryId), fields: { categoryId: null } }]
-    : mode === 'ms'
-      // Une section par jalon, l'une sous l'autre : le jalon est l'en-tête, ses tâches dessous.
-      ? [...milestones.map((m) => ({ key: m.id, label: m.title, ms: m, has: (t) => !t.milestone && msOf(t) === m.id, fields: { milestoneId: m.id } })),
-        { key: 'none', label: 'Sans jalon', has: (t) => !t.milestone && !msOf(t), fields: { milestoneId: null } }]
-      : STATUS.map((st) => ({ key: st.key, label: st.label, has: (t) => t.status === st.key, fields: { status: st.key }, status: st.key }));
+  // Colonnes : les statuts, ou une section par jalon encore ouvert, l'une sous l'autre.
+  const columns = mode === 'ms'
+    ? [...milestones.filter((m) => !msDone(m)).map((m) => ({ key: m.id, label: m.title, ms: m, has: (t) => !t.milestone && msOf(t) === m.id, fields: { milestoneId: m.id } })),
+      { key: 'none', label: 'Sans jalon', has: (t) => !t.milestone && !msOf(t), fields: { milestoneId: null } }]
+    : STATUS.map((st) => ({ key: st.key, label: st.label, has: (t) => t.status === st.key, fields: { status: st.key }, status: st.key }));
   // Vue par statut d'un projet avec jalons : les cartes sont rangées sous leur jalon.
   const grouped = mode === 'status' && milestones.length > 0;
   const modeKey = `${filter}:${mode}`;
@@ -318,17 +315,17 @@ export async function renderBoard(container, { project, header }) {
   // Les jalons se lisent en liste verticale : pas d'onglets sur téléphone.
   const asList = mode === 'ms';
   const folded = readFold();
-  const tabs = asList ? null : h('div', { class: `board-tabs segmented ${columns.length > 3 ? 'scroll' : ''}` }, ...columns.map((c) => h('button', {
+  const tabs = asList ? null : h('div', { class: 'board-tabs segmented' }, ...columns.map((c) => h('button', {
     class: c.key === mobileCol[modeKey] ? 'active' : '', dataset: { key: c.key },
     onclick: () => {
       mobileCol[modeKey] = c.key;
       board.querySelectorAll('.col').forEach((el) => el.classList.toggle('show', el.dataset.key === c.key));
       tabs.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.key === c.key));
     },
-  }, c.label, h('span', { class: 'count' }, String(tasks.filter((t) => c.has(t) && (mode === 'status' ? !(grouped && t.milestone) : t.status !== 'done')).length)))));
+  }, c.label, h('span', { class: 'count' }, String(tasks.filter((t) => c.has(t) && !(grouped && t.milestone)).length)))));
 
   const defaults = { projectId: filter };
-  const board = h('div', { class: asList ? 'ms-list' : `board ${columns.length > 3 ? 'many' : ''}` }, ...columns.map((c) => {
+  const board = h('div', { class: asList ? 'ms-list' : 'board' }, ...columns.map((c) => {
     const inCol = tasks.filter(c.has).sort(sortTasks);
     const card = (t) => taskCard(t, projects, { onChange: refresh, showProject: false, draggable: true, statusChip: mode !== 'status' });
     let list;
@@ -343,21 +340,26 @@ export async function renderBoard(container, { project, header }) {
       if (loose.length) parts.push(h('div', { class: 'ms-group-head plain' }, h('span', { class: 'ms-name' }, 'Sans jalon')), ...loose.map(card));
       list = h('div', { class: 'col-list' }, ...parts);
     } else {
-      list = h('div', { class: 'col-list' }, ...inCol.map(card));
+      list = h('div', { class: 'col-list' }, ...inCol.filter((t) => !asList || t.status !== 'done').map(card));
     }
-    const quick = quickAdd(`${modeKey}:${c.key}`, {
+    const quickKey = `${modeKey}:${c.key}`;
+    const quick = quickAdd(quickKey, {
       label: `Ajouter une tâche dans ${c.label}`,
       withDoing: mode !== 'status',
       onAdd: async (fields) => { await addTask({ ...fields, ...defaults, ...c.fields }); await refresh(); },
     });
-    const open = inCol.filter((t) => t.status !== 'done').length;
     const foldKey = c.ms ? c.key : `none:${filter}`;
     const closed = asList && folded.has(foldKey);
     const toggleFold = () => { toggleKey(foldKey); refresh(); };
+    // La ligne d'ajout reste cachée tant qu'on n'a pas touché le « + » du jalon.
+    const startAdd = async () => {
+      if (closed) { toggleKey(foldKey); await refresh(); }
+      [...container.querySelectorAll('.quick')].find((q) => q.dataset.quick === quickKey)?.focusTitle(true);
+    };
     const shown = grouped ? inCol.filter((t) => !t.milestone).length : inCol.length;
     const col = h('section', { class: `col col-${c.key} ${c.key === mobileCol[modeKey] ? 'show' : ''}`, dataset: { key: c.key } },
-      asList ? msListHead(c, inCol, { closed, toggleFold, refresh, tasks })
-        : h('div', { class: 'col-head' }, h('h2', {}, c.label), h('span', { class: 'count' }, mode === 'status' ? String(shown) : `${open}/${inCol.length}`)),
+      asList ? msListHead(c, inCol, { closed, toggleFold, startAdd, refresh, tasks })
+        : h('div', { class: 'col-head' }, h('h2', {}, c.label), h('span', { class: 'count' }, String(shown))),
       closed ? null : list,
       closed || c.key === 'done' ? null : quick,
     );
@@ -368,10 +370,6 @@ export async function renderBoard(container, { project, header }) {
       col.classList.remove('over');
       const t = await store.getTask(e.dataTransfer.getData('text/plain'));
       if (!t || c.has(t)) return;
-      if (mode === 'cat' && catFromNote(t)) {
-        toast('Cette tâche vient d’une note : elle suit la catégorie de sa note (menu ⋯ de la note > Catégorie).', { duration: 5000 });
-        return;
-      }
       if (mode === 'ms' && t.milestone) { toast('Un jalon ne se range pas sous un autre jalon.'); return; }
       if (mode === 'ms' && store.milestoneFromNote(t)) {
         toast('Cette case est écrite dans la note principale : elle suit le titre sous lequel elle se trouve. Déplace-la dans la note.', { duration: 5000 });
@@ -389,6 +387,7 @@ export async function renderBoard(container, { project, header }) {
     summary,
     tasks.length ? null : h('p', { class: 'muted board-hint' }, 'Écris une tâche dans une colonne puis appuie sur Entrée, ou touche « Nouvelle tâche ». Sur ordinateur, fais glisser les cartes d’une colonne à l’autre.'),
     tabs,
+    asList && milestones.every(msDone) ? h('p', { class: 'muted board-hint' }, 'Tous les jalons sont faits. Tu les retrouves dans « Par statut ».') : null,
     board,
   );
 }
@@ -430,10 +429,14 @@ export async function renderAllTasks(container, { header }) {
 
   const board = h('div', { class: 'board all-board' }, ...ALL_COLUMNS.map((c) => {
     const inCol = tasks.filter(c.has).sort(byProject);
-    const cards = inCol.map((t, i) => {
-      const el = taskCard(t, projects, { onChange: refresh, draggable: true, statusChip: c.key === 'late' });
-      if (i && inCol[i - 1].projectId !== t.projectId) el.classList.add('next-project');
-      return el;
+    // Le nom du projet une seule fois, au-dessus de ses tâches.
+    const cards = inCol.flatMap((t, i) => {
+      const el = taskCard(t, projects, { onChange: refresh, showProject: false, draggable: true, statusChip: c.key === 'late' });
+      if (i && (inCol[i - 1].projectId || null) === (t.projectId || null)) return [el];
+      const p = projects.get(t.projectId);
+      return [p
+        ? h('a', { class: 'proj-head', href: `#/projects/${p.id}/taches`, title: 'Ouvrir les tâches du projet' }, tile(p), h('span', {}, p.name))
+        : h('div', { class: 'proj-head plain' }, h('span', {}, 'Sans projet')), el];
     });
     const col = h('section', { class: `col col-${c.key} ${c.key === allCol ? 'show' : ''}`, dataset: { key: c.key } },
       h('div', { class: 'col-head' }, h('h2', {}, c.label), h('span', { class: 'count' }, count(c))),
@@ -539,6 +542,11 @@ function quickAdd(key, { label, withDoing, projects, onAdd }) {
     const close = () => { end.abort(); setTimeout(paint, 60); };
     for (const type of ['pointerup', 'dragend']) document.addEventListener(type, close, { capture: true, signal: end.signal });
   });
+  el.focusTitle = (scroll = false) => {
+    el.classList.add('open'); // visible avant de recevoir le curseur
+    input.focus({ preventScroll: true });
+    if (scroll) el.scrollIntoView({ block: 'nearest' });
+  };
   paint();
   return el;
 }
@@ -558,13 +566,14 @@ function msHead(m, refresh, list, tasks) {
     h('span', { class: 'msd' }, '◆'), h('span', { class: 'ms-name' }, m.title), ...msMeta(m, list, tasks));
 }
 
-// Vue par jalon : flèche pour replier, puis le jalon (un clic l'ouvre), sa date et son avancement.
-function msListHead(c, list, { closed, toggleFold, refresh, tasks }) {
+// Vue par jalon : flèche pour replier, le jalon (un clic l'ouvre), ses dates, son avancement, et « + ».
+function msListHead(c, list, { closed, toggleFold, startAdd, refresh, tasks }) {
   const label = `${closed ? 'Déplier' : 'Replier'} « ${c.label} »`;
   return h('div', { class: 'ms-list-head' },
     h('button', { class: `gfold ${closed ? 'closed' : ''}`, type: 'button', title: closed ? 'Déplier' : 'Replier', 'aria-label': label, 'aria-expanded': String(!closed), onclick: toggleFold }, icon('down')),
     c.ms ? msHead(c.ms, refresh, list, tasks)
-      : h('div', { class: 'ms-group-head plain' }, h('span', { class: 'ms-name' }, c.label), h('span', { class: 'count' }, `${list.filter((t) => t.status === 'done').length}/${list.length}`)));
+      : h('div', { class: 'ms-group-head plain' }, h('span', { class: 'ms-name' }, c.label), list.length ? h('span', { class: 'count' }, `${list.filter((t) => t.status === 'done').length}/${list.length}`) : null),
+    h('button', { class: 'ms-add', type: 'button', title: 'Ajouter une tâche', 'aria-label': `Ajouter une tâche dans ${c.label}`, onclick: startAdd }, icon('plus')));
 }
 
 export function progressBar(pct, project) {
