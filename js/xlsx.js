@@ -120,7 +120,7 @@ function arrange(tasks) {
     out.push({
       t: m,
       // Un jalon n'est atteint que si toutes ses tâches le sont.
-      status: m.status === 'done' && kids.some((k) => k.status !== 'done') ? 'doing' : m.status,
+      status: m.status === 'done' && !store.milestoneReached(m, kids) ? 'doing' : m.status,
       span: spans.length ? [Math.min(...spans.map((s) => s[0])), Math.max(...spans.map((s) => s[1]))] : null,
     });
     for (const k of kids) out.push({ t: k, status: k.status, span: span(k), parent: m });

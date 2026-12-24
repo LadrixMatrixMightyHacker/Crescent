@@ -215,10 +215,12 @@ a.card:hover { border-color: var(--line-2); background: #121214; }
   padding: 0; margin: 0;
 }
 .editor-title { font-size: 30px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.2; margin-bottom: 14px; }
-.editor-title::placeholder, .block-input::placeholder { color: var(--faint); }
-.block-input { font-size: 17px; line-height: 1.55; min-height: 1.55em; }
+.editor-title::placeholder { color: var(--faint); }
+.block-input.is-empty::before { content: attr(data-placeholder); color: var(--faint); float: left; height: 0; pointer-events: none; }
+.block-input { font-size: 17px; line-height: 1.55; min-height: 1.55em; min-width: 0; overflow: visible; white-space: pre-wrap; overflow-wrap: anywhere; }
 
-.blocks { display: flex; flex-direction: column; min-height: 200px; cursor: text; }
+.blocks { display: flex; flex-direction: column; min-height: 200px; cursor: text; outline: none; -webkit-user-select: text; user-select: text; }
+.blocks .num, .blocks .checkbox, .blocks .check-date, .blocks .remove-btn { -webkit-user-select: none; user-select: none; }
 .block { position: relative; }
 .block-text { padding: 2px 0; }
 .block-check { display: flex; align-items: flex-start; gap: 12px; padding: 3px 0; }
@@ -766,7 +768,7 @@ div.cat-head { padding: 0; gap: 2px; }
   border-radius: 8px; color: var(--faint); font-size: 13px; opacity: 0; transition: opacity 0.15s;
 }
 .check-date .icon { width: 16px; height: 16px; }
-.block-check:hover .check-date, .block-check:focus-within .check-date, .check-date.set { opacity: 1; }
+.block-check:hover .check-date, .block-check:focus-within .check-date, .block-check.current .check-date, .check-date.set { opacity: 1; }
 .check-date.set { background: var(--panel-2); color: var(--muted); }
 .check-date.late { color: var(--late); background: rgba(240, 128, 111, 0.12); }
 .check-date:hover { color: var(--text); }
@@ -796,7 +798,7 @@ div.cat-head { padding: 0; gap: 2px; }
 .block-heading.is-milestone { display: flex; align-items: baseline; gap: 10px; }
 .block-heading.is-milestone .block-input { flex: 1; }
 .block-heading .check-date { align-self: center; }
-.block-heading:hover .check-date, .block-heading:focus-within .check-date { opacity: 1; }
+.block-heading:hover .check-date, .block-heading:focus-within .check-date, .block-heading.current .check-date { opacity: 1; }
 .ms-diamond { font-size: 12px; line-height: 1; }
 .ms-date.set .ms-diamond { color: var(--today); }
 .block-heading.ms-done .ms-date { color: var(--done); }
@@ -867,14 +869,7 @@ button.ms-group-head:hover .ms-name { text-decoration: underline; text-underline
 .ms-date-chip.late { color: var(--late); }
 .ms-date-chip.today, .ms-date-chip.soon { color: var(--today); }
 .reached .msd { color: var(--done); }
-.ms-group-head.reached .ms-name, .ms-col-head.reached h2 { color: var(--muted); text-decoration: line-through; }
-.ms-col-head { width: 100%; text-align: left; background: none; border: 0; color: inherit; cursor: pointer; }
-.ms-col-head h2 { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ms-mobile-head { display: none; }
-@media (max-width: 899px) {
-  .ms-mobile-head { display: block; margin-bottom: 10px; padding: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
-  .ms-mobile-head .ms-group-head { padding: 0; font-size: 15px; }
-}
+.ms-group-head.reached .ms-name { color: var(--muted); text-decoration: line-through; }
 .mode-bar button, .board-tabs button { white-space: nowrap; }
 @media (min-width: 900px) {
   .gantt-head .header-actions { gap: 8px; }
@@ -949,3 +944,65 @@ button.state-chip { cursor: pointer; }
 .choice .state-dot { width: 14px; height: 14px; margin: 0 4px; }
 .project-card.st-termine, .project-card.st-abandonne { opacity: 0.6; }
 .grw.group .gopen .state-dot { width: 8px; height: 8px; }
+
+/* ---------- 1.0.3 : tâches par jalon en liste, fiche de tâche sur téléphone ---------- */
+.ms-list { display: flex; flex-direction: column; gap: 14px; max-width: 980px; }
+.ms-list .col { min-height: 0; padding: 10px 14px; }
+.ms-list-head { display: flex; align-items: center; gap: 6px; }
+.ms-list-head .gfold { margin: 0; width: 32px; height: 32px; }
+.ms-list-head .ms-group-head { flex: 1; min-width: 0; min-height: 36px; margin: 0; padding: 0 4px 0 0; font-size: 16px; }
+.ms-list .col-list { gap: 0; }
+.ms-list .task-card { align-items: center; padding: 10px 4px; background: none; border: 0; border-top: 1px solid var(--line); border-radius: 0; }
+.ms-list .task-card:hover, .ms-list .task-card:focus-visible { background: var(--panel-2); }
+.ms-list .task-check { margin-top: 0; }
+.ms-list .quick-add { margin-top: 0; padding: 0 4px 0 36px; border: 0; border-top: 1px solid var(--line); border-radius: 0; }
+.ms-list .quick-add:focus { background: var(--panel-2); }
+.task-sheet > * { flex-shrink: 0; }
+.date-row label, .date-row .field { min-width: 0; }
+@media (min-width: 900px) {
+  .ms-list .task-body { display: flex; align-items: center; gap: 14px; }
+  .ms-list .task-title { flex: 1; min-width: 0; }
+  .ms-list .task-meta { flex: none; margin-top: 0; }
+}
+@media (max-width: 899px) {
+  .ms-list .col { padding: 6px 12px; }
+  .ms-list-head .gfold { width: 40px; height: 44px; margin-left: -8px; }
+  .ms-list-head .ms-group-head { min-height: 44px; }
+  .ms-list-head .ms-name { white-space: normal; }
+  .ms-list .task-card { padding: 12px 0; }
+}
+/* Ligne d'ajout : date et statut en un toucher */
+.quick-more { display: none; }
+.quick.open .quick-more { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding: 10px 0 6px; }
+.quick-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.quick-chip {
+  position: relative; display: inline-flex; align-items: center; height: 34px; padding: 0 12px; border-radius: 99px;
+  border: 1px solid var(--line-2); color: var(--muted); font-size: 14px; white-space: nowrap; cursor: pointer;
+}
+.quick-chip:hover { color: var(--text); }
+.quick-chip.on { background: var(--accent); color: var(--accent-text); border-color: var(--accent); font-weight: 600; }
+.quick-date:focus-within { outline: 2px solid var(--muted); outline-offset: 2px; }
+.quick-date input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; font-size: 16px; }
+.quick-submit { height: 38px; justify-content: center; }
+.quick-submit:disabled { opacity: 0.4; cursor: default; }
+@media (min-width: 900px) { .ms-list .quick.open .quick-more { padding-left: 36px; } }
+@media (max-width: 899px) {
+  .quick { scroll-margin-bottom: calc(var(--tabbar) + var(--safe-bottom) + 14px); }
+  .quick-chip { height: 40px; padding: 0 14px; }
+  .quick-submit { width: 100%; height: 44px; }
+  body[data-view='tasks']:has(.quick.open) .fab { display: none; }
+}
+
+/* Onglet Tâches : tout, rangé par projet ; tâches d'un projet dans Projets */
+.all-summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; max-width: 980px; margin: 0 0 12px; }
+.late-count { color: var(--late); }
+a.ms-group-head { text-decoration: none; }
+a.ms-group-head:hover .ms-name { text-decoration: underline; text-underline-offset: 3px; }
+.ms-chip { max-width: 220px; }
+.ms-chip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.done-toggle { width: 100%; min-height: 38px; padding: 0 4px 0 36px; text-align: left; font-size: 13px; color: var(--muted); border-top: 1px solid var(--line); }
+.done-toggle:hover { color: var(--text); }
+.project-tasks-head .page-title { min-width: 0; }
+.project-tasks-head .page-title > div { min-width: 0; }
+.project-tasks-head h1 { overflow-wrap: anywhere; }
+@media (max-width: 899px) { .done-toggle { min-height: 44px; } .project-tasks-head h1 { font-size: 22px; } }

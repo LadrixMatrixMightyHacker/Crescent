@@ -2,7 +2,7 @@
 import { h, icon, debounce, formatSize, fullDate, compressImage, toast, confirmSheet, openViewer, openMenu, choiceSheet, passwordSheet } from './util.js';
 import * as store from './store.js';
 import * as lock from './lock.js';
-import { copyNote, exportNotes, FORMATS, hasStructure, textToBlocks, numbering } from './export.js';
+import { copyNote, exportNotes, FORMATS, hasStructure, textToBlocks, numbering, piecesToText, piecesToHTML, piecesFromHTML } from './export.js';
 import { dayLabel } from './tasks.js';
 
 const MAX_SYNC_SIZE = 50 * 1024 * 1024; // limite par fichier de l'offre gratuite de synchro
@@ -122,10 +122,14 @@ export function createEditor(note, { onBack, onDeleted, onChangeProject, onToPro
   });
   title.addEventListener('focus', () => { lastFocus = null; });
 
-  const blocksEl = h('div', { class: 'blocks' });
+  // Toute la note est une seule zone de saisie : la sélection peut ainsi
+  // traverser les paragraphes, les titres, les listes et les photos.
+  const blocksEl = h('div', {
+    class: 'blocks', contenteditable: 'true', role: 'textbox', 'aria-multiline': 'true', 'aria-label': 'Contenu de la note', autocapitalize: 'sentences',
+  });
   blocksEl.addEventListener('click', (e) => {
     // Un clic dans le vide sous le texte place le curseur à la fin.
-    if (e.target === blocksEl) {
+    if (e.target === blocksEl && window.getSelection().isCollapsed) {
       const last = [...note.blocks].reverse().find(isTextual);
       if (last) focusBlock(last.id, 'end');
     }
@@ -152,6 +156,8 @@ export function createEditor(note, { onBack, onDeleted, onChangeProject, onToPro
 
   function render() {
     normalize();
+    // « Atteint » n'a de sens que pour un jalon : un titre redevenu texte ne le garde pas.
+    for (const b of note.blocks) if (b.type !== 'h1') delete b.done;
     nums = numbering(note.blocks);
     blocksEl.replaceChildren(...note.blocks.map((b, i) => {
       const el = renderBlock(b, i);
@@ -159,56 +165,289 @@ export function createEditor(note, { onBack, onDeleted, onChangeProject, onToPro
       return el;
     }));
     renderBadges();
-    requestAnimationFrame(() => blocksEl.querySelectorAll('textarea').forEach(autosize));
+    if (document.activeElement === blocksEl && lastFocus && index(lastFocus.id) >= 0) focusBlock(lastFocus.id, lastFocus.start);
+  }
+
+  // Lit le texte affiché dans un élément. Si (node, offset) est donné, renvoie
+  // aussi la position correspondante dans ce texte.
+  function scan(el, node = null, offset = 0) {
+    let text = '';
+    let br = false; // un <br> final ne compte pas : il sert à afficher la ligne vide
+    let pos = null;
+    const flush = () => { if (br) { text += '\n'; br = false; } };
+    const visit = (n) => {
+      if (n.nodeType === Node.TEXT_NODE) {
+        if (n.data) flush();
+        if (n === node) pos = text.length + offset;
+        text += n.data;
+        return;
+      }
+      if (n.nodeType !== Node.ELEMENT_NODE) return;
+      if (n !== el && n.getAttribute('contenteditable') === 'false') {
+        if (node && n.contains(node)) pos = text.length;
+        return;
+      }
+      if (n.nodeName === 'BR') { flush(); br = true; if (n === node) pos = text.length; return; }
+      if (n !== el && (n.nodeName === 'DIV' || n.nodeName === 'P') && (text || br)) { br = false; text += '\n'; }
+      const kids = [...n.childNodes];
+      kids.forEach((k, i) => {
+        if (n === node && i === offset) pos = text.length + (br ? 1 : 0);
+        visit(k);
+      });
+      if (n === node && offset >= kids.length) pos = text.length;
+    };
+    visit(el);
+    return { text, pos: pos == null ? text.length : Math.min(pos, text.length) };
+  }
+
+  const wrapperOf = (id) => blocksEl.querySelector(`:scope > [data-id="${id}"]`);
+  const inputOf = (id) => blocksEl.querySelector(`.block-input[data-id="${id}"]`);
+  const lengthOf = (b) => (isTextual(b) ? b.text.length : 1);
+
+  function paintText(el, text) {
+    el.replaceChildren(...(text ? [document.createTextNode(text)] : []), ...(!text || text.endsWith('\n') ? [h('br')] : []));
+    el.classList.toggle('is-empty', !text);
+  }
+
+  // Position dans la page → { i: numéro du bloc, off: position dans son texte }.
+  // Pour une photo ou un fichier, off vaut 0 (avant) ou 1 (après).
+  function domToPos(node, offset) {
+    if (node === blocksEl) {
+      if (offset < note.blocks.length) return { i: offset, off: 0 };
+      const i = note.blocks.length - 1;
+      return { i, off: lengthOf(note.blocks[i]) };
+    }
+    let w = node;
+    while (w.parentNode !== blocksEl) w = w.parentNode;
+    const i = Math.min([...blocksEl.childNodes].indexOf(w), note.blocks.length - 1);
+    const b = note.blocks[i];
+    if (!isTextual(b)) return { i, off: node === w && offset === 0 ? 0 : 1 };
+    return { i, off: Math.min(scan(w, node, offset).pos, b.text.length) };
+  }
+
+  function posToDom({ i, off }) {
+    const b = note.blocks[i];
+    if (!isTextual(b)) return [blocksEl, i + (off ? 1 : 0)];
+    const el = inputOf(b.id);
+    let left = off;
+    for (const n of el.childNodes) {
+      if (n.nodeType !== Node.TEXT_NODE) continue;
+      if (left <= n.length) return [n, left];
+      left -= n.length;
+    }
+    return [el, 0];
+  }
+
+  // Sélection actuelle dans la note, dans l'ordre du texte : { a, b }.
+  function getSel() {
+    const s = window.getSelection();
+    if (!s.rangeCount) return null;
+    const r = s.getRangeAt(0);
+    if (!blocksEl.contains(r.startContainer) || !blocksEl.contains(r.endContainer)) return null;
+    const a = domToPos(r.startContainer, r.startOffset);
+    let b = domToPos(r.endContainer, r.endOffset);
+    if (b.i > a.i && b.off === 0) {
+      // Un triple clic déborde au début du bloc suivant : on s'arrête avant.
+      const end = { i: b.i - 1, off: lengthOf(note.blocks[b.i - 1]) };
+      if (end.i > a.i || end.off > a.off) b = end;
+    }
+    return { a, b };
+  }
+
+  const isCollapsed = ({ a, b }) => a.i === b.i && a.off === b.off;
+
+  function setCaret(pos) {
+    if (document.activeElement !== blocksEl) blocksEl.focus({ preventScroll: true });
+    const [node, offset] = posToDom(pos);
+    window.getSelection().collapse(node, offset);
+    onSelection();
+    showCaret();
   }
 
   function focusBlock(id, pos = 'end') {
-    const ta = blocksEl.querySelector(`textarea[data-id="${id}"]`);
-    if (!ta) return;
-    ta.focus();
-    const p = pos === 'end' ? ta.value.length : Math.min(pos, ta.value.length);
-    ta.setSelectionRange(p, p);
+    const i = index(id);
+    if (i < 0 || !isTextual(note.blocks[i])) return;
+    const len = note.blocks[i].text.length;
+    setCaret({ i, off: pos === 'end' ? len : Math.min(pos, len) });
   }
 
-  function textArea(b, placeholder) {
-    const ta = h('textarea', { rows: 1, 'data-id': b.id, placeholder, class: 'block-input' });
-    ta.value = b.text;
-    ta.addEventListener('input', () => {
-      b.text = ta.value;
-      autosize(ta);
-      touch();
-      markdownShortcut(b, ta);
+  // Garde le curseur visible, au-dessus du clavier et de la barre d'outils.
+  function showCaret() {
+    const box = blocksEl.closest('.editor-scroll');
+    const s = window.getSelection();
+    if (!box || !s.rangeCount) return;
+    const r = s.getRangeAt(0);
+    const node = r.startContainer;
+    const rect = r.getClientRects()[0] || (node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement).getBoundingClientRect();
+    const view = box.getBoundingClientRect();
+    const bottom = Math.min(view.bottom, vv ? vv.offsetTop + vv.height : Infinity) - (kbBar.offsetHeight + 12);
+    if (rect.bottom > bottom) box.scrollTop += rect.bottom - bottom;
+    else if (rect.top < view.top + 8) box.scrollTop -= view.top + 8 - rect.top;
+  }
+
+  function onSelection() {
+    if (document.activeElement !== blocksEl) return;
+    const sel = getSel();
+    if (!sel) return;
+    const b = note.blocks[sel.a.i];
+    if (isTextual(b)) lastFocus = { id: b.id, start: sel.a.off, end: sel.b.i === sel.a.i ? sel.b.off : b.text.length };
+    const cur = wrapperOf(b.id);
+    if (cur?.classList.contains('current')) return;
+    blocksEl.querySelector(':scope > .current')?.classList.remove('current');
+    cur?.classList.add('current');
+  }
+
+  /* ----- Annuler / rétablir ----- */
+  const past = [];
+  let future = [];
+  let snapped = false; // une seule photo de l'état par action
+  let undoToast = null;
+
+  const state = () => ({ blocks: structuredClone(note.blocks), focus: lastFocus && { ...lastFocus } });
+
+  // À appeler avant chaque modification. Les frappes qui se suivent sont groupées.
+  function snapshot(typing = false) {
+    if (snapped) return;
+    snapped = true;
+    queueMicrotask(() => { snapped = false; });
+    const now = Date.now();
+    const last = past[past.length - 1];
+    if (typing && last?.typing === lastFocus?.id && last && now - last.at < 1000 && !future.length) { last.at = now; return; }
+    past.push({ ...state(), typing: typing ? lastFocus?.id : null, at: now });
+    if (past.length > 100) past.shift();
+    future = [];
+  }
+
+  function travel(from, to) {
+    const entry = from.pop();
+    if (!entry) return;
+    to.push({ ...state(), typing: null, at: 0 });
+    note.blocks = entry.blocks;
+    lastFocus = entry.focus;
+    render();
+    if (entry.focus) focusBlock(entry.focus.id, entry.focus.start);
+    touch();
+  }
+  const undo = () => { undoToast?.remove(); travel(past, future); };
+  const redo = () => travel(future, past);
+
+  /* ----- Modifier le texte ----- */
+
+  // Efface la sélection et renvoie la position du curseur (sans réafficher).
+  function removeRange({ a, b }) {
+    const A = note.blocks[a.i];
+    const B = note.blocks[b.i];
+    if (a.i === b.i && isTextual(A)) {
+      A.text = A.text.slice(0, a.off) + A.text.slice(b.off);
+      return a;
+    }
+    const head = isTextual(A) ? A.text.slice(0, a.off) : '';
+    const tail = isTextual(B) ? B.text.slice(b.off) : '';
+    const joined = head ? A : tail ? B : store.newBlock('text');
+    joined.text = head + tail;
+    const before = !isTextual(A) && a.off > 0 ? [A] : [];
+    const after = !isTextual(B) && b.off === 0 ? [B] : [];
+    const count = b.i - a.i + 1;
+    note.blocks.splice(a.i, count, ...before, joined, ...after);
+    if (count > 1) offerUndo(past[past.length - 1]);
+    return { i: a.i + before.length, off: head.length };
+  }
+
+  function offerUndo(entry) {
+    undoToast?.remove();
+    undoToast = toast('Passage effacé', {
+      action: 'Annuler', duration: 6000,
+      onAction: () => { while (past.includes(entry)) undo(); },
     });
-    ta.addEventListener('paste', (e) => onPaste(e, b, ta));
-    const remember = () => { lastFocus = { id: b.id, start: ta.selectionStart, end: ta.selectionEnd }; };
-    ta.addEventListener('focus', remember);
-    ta.addEventListener('keyup', remember);
-    ta.addEventListener('mouseup', remember);
-    ta.addEventListener('blur', remember);
-    ta.addEventListener('keydown', (e) => onKey(e, b, ta));
-    return ta;
+  }
+
+  // Remplace la sélection par du texte simple.
+  function replaceSel(sel, text, typing = false) {
+    snapshot(typing);
+    const single = sel.a.i === sel.b.i && isTextual(note.blocks[sel.a.i]);
+    const at = removeRange(sel);
+    const b = note.blocks[at.i];
+    b.text = b.text.slice(0, at.off) + text + b.text.slice(at.off);
+    if (single) paintText(inputOf(b.id), b.text);
+    else render();
+    setCaret({ i: index(b.id), off: at.off + text.length });
+    touch();
+    return b;
+  }
+
+  // Après une saisie faite par le navigateur, reporte la page dans la note.
+  function readBack(composing) {
+    const kids = [...blocksEl.childNodes];
+    const intact = kids.length === note.blocks.length && note.blocks.every((b, i) => {
+      if (kids[i].dataset?.id !== b.id) return false;
+      if (!isTextual(b)) return true;
+      const el = kids[i].querySelector(':scope > .block-input');
+      return el && [...el.childNodes].every((n) => n.nodeType === Node.TEXT_NODE || n.nodeName === 'BR')
+        && [...kids[i].childNodes].every((n) => n === el || n.nodeType === Node.ELEMENT_NODE && n.getAttribute('contenteditable') === 'false');
+    });
+    if (intact) {
+      note.blocks.forEach((b, i) => {
+        if (!isTextual(b)) return;
+        const el = kids[i].querySelector(':scope > .block-input');
+        const { text } = scan(el);
+        if (!composing && (!text || text.endsWith('\n')) && el.lastChild?.nodeName !== 'BR') el.append(h('br'));
+        if (text === b.text) return;
+        b.text = text;
+        el.classList.toggle('is-empty', !text);
+      });
+      return;
+    }
+    if (composing) return; // on attend la fin du mot pour ne pas gêner le clavier
+
+    // Le navigateur a changé la structure : on relit tout, puis on réaffiche.
+    const s = window.getSelection();
+    let caret = null;
+    const seen = new Set();
+    const blocks = [];
+    for (const k of kids) {
+      const known = note.blocks.find((b) => b.id === k.dataset?.id && !seen.has(b.id));
+      if (known && !isTextual(known)) { seen.add(known.id); blocks.push(known); continue; }
+      const inside = s.rangeCount && k.contains(s.focusNode);
+      const { text, pos } = scan(k, inside ? s.focusNode : null, s.focusOffset);
+      if (!known && !text && !inside) continue;
+      const b = known || store.newBlock('text');
+      seen.add(b.id);
+      b.text = text;
+      blocks.push(b);
+      if (inside) caret = { id: b.id, pos };
+    }
+    note.blocks = blocks;
+    render();
+    if (caret) focusBlock(caret.id, caret.pos);
+  }
+
+  function textBox(b, placeholder) {
+    const el = h('div', { 'data-id': b.id, 'data-placeholder': placeholder, class: 'block-input' });
+    paintText(el, b.text);
+    return el;
   }
 
   function renderBlock(b, i) {
     if (b.type === 'text') {
       const onlyBlock = note.blocks.length === 1;
-      return h('div', { class: 'block block-text' }, textArea(b, onlyBlock ? 'Écris ta note…' : ''));
+      return h('div', { class: 'block block-text', 'data-id': b.id }, textBox(b, onlyBlock ? 'Écris ta note…' : ''));
     }
     if (isHeading(b)) {
       const ms = b.type === 'h1' && note.role === 'main' && note.projectId;
       let dateBtn = null;
       if (ms) {
-        dateBtn = h('button', { class: 'check-date ms-date', type: 'button', title: 'Date du jalon (Gantt)', onclick: () => editDates(b, dateBtn) });
+        dateBtn = h('button', { class: 'check-date ms-date', type: 'button', contenteditable: 'false', title: 'Date du jalon (Gantt)', onclick: () => editDates(b, dateBtn) });
         paintDate(b, dateBtn);
       }
-      return h('div', { class: `block block-heading block-${b.type} ${ms ? 'is-milestone' : ''} ${ms && b.done ? 'ms-done' : ''}` },
-        h('span', { class: 'num', 'aria-hidden': 'true' }, nums.get(b.id) || ''),
-        textArea(b, PLACEHOLDER[b.type]), dateBtn);
+      return h('div', { class: `block block-heading block-${b.type} ${ms ? 'is-milestone' : ''} ${ms && b.done ? 'ms-done' : ''}`, 'data-id': b.id },
+        h('span', { class: 'num', 'aria-hidden': 'true', contenteditable: 'false' }, nums.get(b.id) || ''),
+        textBox(b, PLACEHOLDER[b.type]), dateBtn);
     }
     if (b.type === 'check') {
       const box = h('button', {
-        class: `checkbox ${b.checked ? 'checked' : ''}`, role: 'checkbox', 'aria-checked': String(!!b.checked), 'aria-label': 'Cocher',
+        class: `checkbox ${b.checked ? 'checked' : ''}`, type: 'button', contenteditable: 'false', role: 'checkbox', 'aria-checked': String(!!b.checked), 'aria-label': 'Cocher',
         onclick: () => {
+          snapshot();
           b.checked = !b.checked;
           row.classList.toggle('done', b.checked);
           box.classList.toggle('checked', b.checked);
@@ -216,9 +455,9 @@ export function createEditor(note, { onBack, onDeleted, onChangeProject, onToPro
           touch();
         },
       }, icon('check'));
-      const dateBtn = h('button', { class: 'check-date', type: 'button', title: 'Dates de début et de fin (en fait une tâche)', onclick: () => editDates(b, dateBtn) });
+      const dateBtn = h('button', { class: 'check-date', type: 'button', contenteditable: 'false', title: 'Dates de début et de fin (en fait une tâche)', onclick: () => editDates(b, dateBtn) });
       paintDate(b, dateBtn);
-      const row = h('div', { class: `block block-check ${b.checked ? 'done' : ''}` }, box, textArea(b, PLACEHOLDER.check), dateBtn);
+      const row = h('div', { class: `block block-check ${b.checked ? 'done' : ''}`, 'data-id': b.id }, box, textBox(b, PLACEHOLDER.check), dateBtn);
       return row;
     }
     if (b.type === 'image') {
@@ -228,10 +467,10 @@ export function createEditor(note, { onBack, onDeleted, onChangeProject, onToPro
         else img.replaceWith(h('div', { class: 'missing' }, 'Photo pas encore disponible sur cet appareil'));
       });
       img.addEventListener('click', async () => openViewer(await store.fileURL(b.fileId), b.name));
-      return h('figure', { class: 'block block-image' }, img, removeButton(b));
+      return h('figure', { class: 'block block-image', 'data-id': b.id, contenteditable: 'false' }, img, removeButton(b));
     }
     if (b.type === 'file') {
-      return h('div', { class: 'block block-file' },
+      return h('div', { class: 'block block-file', 'data-id': b.id, contenteditable: 'false' },
         h('button', { class: 'file-chip', onclick: () => openFile(b) },
           icon('file'),
           h('span', { class: 'file-name' }, b.name),
@@ -263,6 +502,7 @@ export function createEditor(note, { onBack, onDeleted, onChangeProject, onToPro
     const err = h('p', { class: 'form-error', hidden: true });
     const close = () => overlay.remove();
     const apply = (s0, d0) => {
+      snapshot();
       if (s0) b.start = s0; else delete b.start;
       if (d0) b.due = d0; else delete b.due;
       paintDate(b, btn);
@@ -307,6 +547,7 @@ export function createEditor(note, { onBack, onDeleted, onChangeProject, onToPro
         class: 'sheet', role: 'dialog', 'aria-modal': 'true',
         onsubmit: (e) => {
           e.preventDefault();
+          snapshot();
           if (due.value) b.due = due.value; else delete b.due;
           if (done.checked) b.done = true; else delete b.done;
           delete b.start;
@@ -339,6 +580,7 @@ export function createEditor(note, { onBack, onDeleted, onChangeProject, onToPro
           confirm: 'Retirer', danger: true,
         });
         if (!ok) return;
+        snapshot();
         note.blocks.splice(index(b.id), 1);
         mergeAdjacentText();
         render();
@@ -368,87 +610,224 @@ export function createEditor(note, { onBack, onDeleted, onChangeProject, onToPro
     a.remove();
   }
 
-  function onKey(e, b, ta) {
-    const start = ta.selectionStart;
-    const end = ta.selectionEnd;
+  /* ----- Clavier ----- */
 
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'i') {
+  // Vrai si toute la sélection est dans le texte d'un seul bloc : le navigateur
+  // peut alors faire la saisie lui-même (corrections, accents, dictée…).
+  function inOneBlock() {
+    const s = window.getSelection();
+    if (!s.rangeCount) return false;
+    const r = s.getRangeAt(0);
+    const box = (n) => (n.nodeType === Node.ELEMENT_NODE ? n : n.parentElement)?.closest('.block-input');
+    return !!box(r.startContainer) && box(r.startContainer) === box(r.endContainer);
+  }
+
+  blocksEl.addEventListener('beforeinput', (e) => {
+    const type = e.inputType;
+    if (type === 'historyUndo') { e.preventDefault(); undo(); return; }
+    if (type === 'historyRedo') { e.preventDefault(); redo(); return; }
+    if (type.startsWith('format')) { e.preventDefault(); if (type === 'formatItalic') toggleItalic(); return; }
+    const sel = getSel();
+    if (!sel) return;
+    if (e.isComposing || type === 'insertCompositionText') { snapshot(true); return; }
+    if (type === 'insertParagraph' || type === 'insertLineBreak') {
       e.preventDefault();
-      lastFocus = { id: b.id, start, end };
-      toggleItalic();
+      enter(sel, type === 'insertLineBreak');
       return;
     }
-
-    if (e.key === 'Enter' && !e.shiftKey && b.type === 'check' && !e.isComposing) {
-      e.preventDefault();
-      if (!b.text.trim()) {
-        // Entrée sur un élément vide : on sort de la liste.
-        b.type = 'text';
-        delete b.checked;
-        render();
-        focusBlock(b.id, 0);
-      } else {
-        const next = store.newBlock('check', { checked: false });
-        next.text = b.text.slice(end);
-        b.text = b.text.slice(0, start);
-        note.blocks.splice(index(b.id) + 1, 0, next);
-        render();
-        focusBlock(next.id, 0);
-      }
-      touch();
-      return;
-    }
-
-    if (e.key === 'Enter' && !e.shiftKey && isHeading(b) && !e.isComposing) {
-      // Entrée après un titre : on repart sur du texte normal.
-      e.preventDefault();
-      const next = store.newBlock('text');
-      next.text = b.text.slice(end);
-      b.text = b.text.slice(0, start);
-      note.blocks.splice(index(b.id) + 1, 0, next);
-      render();
-      focusBlock(next.id, 0);
-      touch();
-      return;
-    }
-
-    if (e.key === 'Backspace' && start === 0 && end === 0) {
-      if (b.type === 'check' || isHeading(b)) {
+    if (type.startsWith('delete')) {
+      if (!isCollapsed(sel)) {
+        if (inOneBlock()) { snapshot(); return; }
         e.preventDefault();
-        b.type = 'text';
-        delete b.checked;
-        render();
-        focusBlock(b.id, 0);
-        touch();
+        replaceSel(sel, '');
         return;
       }
-      const i = index(b.id);
-      const prev = note.blocks[i - 1];
-      if (prev && isTextual(prev)) {
+      const { i, off } = sel.a;
+      const b = note.blocks[i];
+      if (type.endsWith('Forward') ? off >= lengthOf(b) : off === 0) {
         e.preventDefault();
-        const pos = prev.text.length;
-        prev.text += b.text;
-        note.blocks.splice(i, 1);
-        render();
-        focusBlock(prev.id, pos);
-        touch();
-      }
+        if (type.endsWith('Forward')) joinNext(i);
+        else joinPrevious(i);
+      } else if (inOneBlock()) snapshot(true);
+      else e.preventDefault();
       return;
     }
+    if (inOneBlock()) { snapshot(isCollapsed(sel)); return; }
+    const text = e.data ?? e.dataTransfer?.getData('text/plain');
+    e.preventDefault();
+    if (text) replaceSel(sel, text);
+  });
 
-    if (e.key === 'ArrowUp' && start === 0) {
-      const prev = note.blocks.slice(0, index(b.id)).reverse().find(isTextual);
-      if (prev) { e.preventDefault(); focusBlock(prev.id, 'end'); }
-      else { e.preventDefault(); title.focus(); }
+  blocksEl.addEventListener('compositionstart', () => {
+    // Clavier de téléphone : on efface nous-mêmes un passage de plusieurs blocs.
+    const sel = getSel();
+    if (sel && !isCollapsed(sel) && !inOneBlock()) replaceSel(sel, '');
+  });
+
+  blocksEl.addEventListener('input', (e) => {
+    readBack(e.isComposing);
+    touch();
+    if (e.isComposing) return;
+    const sel = getSel();
+    if (sel && isCollapsed(sel)) markdownShortcut(note.blocks[sel.a.i], sel.a.off);
+  });
+  blocksEl.addEventListener('compositionend', () => {
+    readBack(false);
+    touch();
+  });
+
+  function enter(sel, soft) {
+    snapshot();
+    let at = sel.a;
+    if (!isCollapsed(sel)) {
+      at = removeRange(sel);
+      render();
     }
-    if (e.key === 'ArrowDown' && end === ta.value.length) {
-      const next = note.blocks.slice(index(b.id) + 1).find(isTextual);
-      if (next) { e.preventDefault(); focusBlock(next.id, 0); }
+    const b = note.blocks[at.i];
+    if (soft || b.type === 'text' || !isTextual(b)) {
+      replaceSel({ a: at, b: at }, isTextual(b) ? '\n' : '');
+      return;
+    }
+    if (b.type === 'check' && !b.text.trim()) {
+      // Entrée sur un élément vide : on sort de la liste.
+      b.type = 'text';
+      delete b.checked;
+      render();
+      focusBlock(b.id, 0);
+    } else {
+      // Une case de plus dans une liste ; du texte normal après un titre.
+      const next = b.type === 'check' ? store.newBlock('check', { checked: false }) : store.newBlock('text');
+      next.text = b.text.slice(at.off);
+      b.text = b.text.slice(0, at.off);
+      if (!b.text.trim()) delete b.done; // titre vidé : le prochain jalon écrit ici est à faire
+      note.blocks.splice(at.i + 1, 0, next);
+      render();
+      focusBlock(next.id, 0);
+    }
+    touch();
+  }
+
+  // Effacer en début de bloc : retire le style, ou réunit avec le bloc d'avant.
+  function joinPrevious(i) {
+    const b = note.blocks[i];
+    const prev = note.blocks[i - 1];
+    if (b.type === 'check' || isHeading(b)) {
+      snapshot();
+      b.type = 'text';
+      delete b.checked;
+      render();
+      focusBlock(b.id, 0);
+      touch();
+    } else if (isTextual(b) && prev && isTextual(prev)) {
+      snapshot();
+      const pos = prev.text.length;
+      prev.text += b.text;
+      note.blocks.splice(i, 1);
+      render();
+      focusBlock(prev.id, pos);
+      touch();
     }
   }
 
+  // Suppr en fin de bloc : le bloc suivant remonte.
+  function joinNext(i) {
+    const b = note.blocks[i];
+    const next = note.blocks[i + 1];
+    if (!next || !isTextual(b) || !isTextual(next)) return;
+    snapshot();
+    const pos = b.text.length;
+    const kept = b.text ? b : next;
+    kept.text = b.text + next.text;
+    note.blocks.splice(i, 2, kept);
+    render();
+    focusBlock(kept.id, pos);
+    touch();
+  }
+
+  blocksEl.addEventListener('keydown', (e) => {
+    if (e.isComposing) return;
+    const key = e.key.toLowerCase();
+    if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+      if (key === 'i') { e.preventDefault(); toggleItalic(); return; }
+      if (key === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
+      if (key === 'y') { e.preventDefault(); redo(); return; }
+    }
+    if (e.shiftKey || e.ctrlKey || e.metaKey || e.altKey || !key.startsWith('arrow')) return;
+    const sel = getSel();
+    if (!sel || !isCollapsed(sel)) return;
+    const { i, off } = sel.a;
+    if ((key === 'arrowup' || key === 'arrowleft') && off === 0) {
+      const prev = note.blocks.slice(0, i).reverse().find(isTextual);
+      if (prev) { e.preventDefault(); focusBlock(prev.id, 'end'); }
+      else if (key === 'arrowup') { e.preventDefault(); title.focus(); }
+    }
+    if ((key === 'arrowdown' || key === 'arrowright') && off >= lengthOf(note.blocks[i])) {
+      const next = note.blocks.slice(i + 1).find(isTextual);
+      if (next) { e.preventDefault(); focusBlock(next.id, 0); }
+    }
+  });
+
+  // Toucher une case, une date ou une photo ne déplace pas le curseur et
+  // n'ouvre pas le clavier.
+  blocksEl.addEventListener('mousedown', (e) => {
+    const el = e.target.closest('[contenteditable="false"]');
+    if (el && blocksEl.contains(el)) e.preventDefault();
+  });
+
+  /* ----- Copier, couper, coller ----- */
+
+  // Morceaux de blocs compris dans la sélection.
+  function selectedPieces({ a, b }) {
+    const out = [];
+    for (let i = a.i; i <= b.i; i++) {
+      const bl = note.blocks[i];
+      const from = i === a.i ? a.off : 0;
+      const to = i === b.i ? b.off : lengthOf(bl);
+      if (!isTextual(bl)) {
+        if (from < to) out.push({ type: bl.type, fileId: bl.fileId, name: bl.name, size: bl.size, mime: bl.mime });
+        continue;
+      }
+      const { id: _id, ...rest } = bl;
+      out.push({
+        ...rest, text: bl.text.slice(from, to), num: nums.get(bl.id),
+        openStart: from > 0 || undefined, openEnd: to < bl.text.length || undefined,
+      });
+    }
+    return out;
+  }
+
+  function onCopy(e) {
+    const sel = getSel();
+    if (!sel || isCollapsed(sel) || !e.clipboardData) return;
+    e.preventDefault();
+    const pieces = selectedPieces(sel);
+    if (pieces.length === 1 && isTextual(pieces[0])) {
+      // Dans un seul bloc : exactement le texte choisi, sans numéro ni case.
+      e.clipboardData.setData('text/plain', pieces[0].text);
+    } else {
+      e.clipboardData.setData('text/plain', piecesToText(pieces));
+      e.clipboardData.setData('text/html', piecesToHTML(pieces));
+    }
+    if (e.type === 'cut') replaceSel(sel, '');
+  }
+  blocksEl.addEventListener('copy', onCopy);
+  blocksEl.addEventListener('cut', onCopy);
+  blocksEl.addEventListener('paste', onPaste);
+  blocksEl.addEventListener('dragstart', (e) => e.preventDefault());
+  blocksEl.addEventListener('drop', (e) => {
+    e.preventDefault();
+    const text = e.dataTransfer?.getData('text/plain');
+    const p = document.caretPositionFromPoint?.(e.clientX, e.clientY);
+    const r = p ? null : document.caretRangeFromPoint?.(e.clientX, e.clientY);
+    const node = p?.offsetNode || r?.startContainer;
+    if (!text || !node || !blocksEl.contains(node)) return;
+    const at = domToPos(node, p ? p.offset : r.startOffset);
+    replaceSel({ a: at, b: at }, text);
+  });
+
   // Change le style du bloc où se trouve le curseur (ou de sa ligne, dans un paragraphe).
   function setType(type, force = false) {
+    snapshot();
     const target = lastFocus && note.blocks.find((x) => x.id === lastFocus.id);
     const fresh = () => store.newBlock(type, type === 'check' ? { checked: false } : {});
     if (!target || !isTextual(target)) {
@@ -512,6 +891,7 @@ export function createEditor(note, { onBack, onDeleted, onChangeProject, onToPro
       return;
     }
     if (target && target.type === 'check' && dir < 0) return;
+    snapshot();
     if (target && target.type === 'check') { delete target.checked; delete target.start; delete target.due; }
     if (target && target.type === 'check') target.type = 'text';
     setType(next, true);
@@ -520,6 +900,7 @@ export function createEditor(note, { onBack, onDeleted, onChangeProject, onToPro
   function toggleItalic() {
     const target = lastFocus && note.blocks.find((x) => x.id === lastFocus.id);
     if (!target || !isTextual(target)) { toast('Place d’abord le curseur dans un paragraphe'); return; }
+    snapshot();
     target.italic = !target.italic;
     if (!target.italic) delete target.italic;
     render();
@@ -596,15 +977,15 @@ export function createEditor(note, { onBack, onDeleted, onChangeProject, onToPro
   }
 
   // Raccourcis à la frappe : « # », « ## », « ### » et « [] » en début de ligne.
-  function markdownShortcut(b, ta) {
+  function markdownShortcut(b, pos) {
     if (b.type !== 'text') return;
-    const pos = ta.selectionStart;
     const t = b.text;
     const lineStart = t.lastIndexOf('\n', pos - 1) + 1;
     const before = t.slice(lineStart, pos);
     const m = before.match(/^(#{1,3}) $|^(\[\]|\[ \]|-\s?\[\s?\]) $/);
     if (!m) return;
     const type = m[1] ? `h${m[1].length}` : 'check';
+    snapshot();
     b.text = t.slice(0, lineStart) + t.slice(pos);
     lastFocus = { id: b.id, start: lineStart, end: lineStart };
     if (!b.text.includes('\n')) {
@@ -618,42 +999,83 @@ export function createEditor(note, { onBack, onDeleted, onChangeProject, onToPro
     setType(type);
   }
 
-  function onPaste(e, b, ta) {
+  function onPaste(e) {
     const cd = e.clipboardData;
-    if (!cd) return;
+    const sel = getSel();
+    if (!cd || !sel) return;
+    e.preventDefault();
+    const pieces = piecesFromHTML(cd.getData('text/html'));
+    if (pieces) { pastePieces(pieces); return; }
     const images = [...(cd.files || [])].filter((f) => f.type.startsWith('image/'));
     if (images.length) {
-      e.preventDefault();
-      lastFocus = { id: b.id, start: ta.selectionStart, end: ta.selectionEnd };
+      if (!isCollapsed(sel)) replaceSel(sel, '');
       addFiles({ files: images, value: '' }, true);
       return;
     }
-    const text = cd.getData('text/plain');
-    if (!text || !hasStructure(text)) return; // collage normal
-    e.preventDefault();
-    const parsed = textToBlocks(text);
-    if (!parsed.length) return;
-    const start = ta.selectionStart;
-    const end = ta.selectionEnd;
-    const before = b.text.slice(0, start);
-    const after = b.text.slice(end);
-    const i = index(b.id);
-    let insertAt = i + 1;
-    if (!before && b.type === 'text') {
-      note.blocks.splice(i, 1);
-      insertAt = i;
-    } else {
-      b.text = before.replace(/\n$/, '');
+    const text = cd.getData('text/plain').replace(/\r\n?/g, '\n');
+    if (!text) return;
+    const parsed = hasStructure(text) ? textToBlocks(text) : [];
+    if (parsed.length) insertBlocks(sel, parsed);
+    else replaceSel(sel, text);
+  }
+
+  // Passage copié depuis Crescent : on recrée les blocs, et on duplique les
+  // photos et fichiers pour que chaque note garde les siens.
+  async function pastePieces(pieces) {
+    const blocks = [];
+    for (const p of pieces) {
+      if (isTextual(p)) {
+        const extra = { text: p.text };
+        for (const k of ['italic', 'checked', 'start', 'due', 'done']) if (p[k]) extra[k] = p[k];
+        if (p.type === 'check') extra.checked = !!p.checked;
+        blocks.push(store.newBlock(p.type, extra));
+        continue;
+      }
+      const f = await store.getFile(p.fileId);
+      if (!f) continue;
+      const saved = await store.saveFile(f.blob, f.name, f.mime);
+      blocks.push(store.newBlock(p.type, { fileId: saved.id, name: f.name, ...(p.type === 'file' ? { size: f.size, mime: f.mime } : {}) }));
     }
-    note.blocks.splice(insertAt, 0, ...parsed);
-    const last = parsed[parsed.length - 1];
-    let focusPos = last.text.length;
-    if (after) {
-      if (last.type === 'text') last.text += after;
-      else note.blocks.splice(insertAt + parsed.length, 0, { ...store.newBlock('text'), text: after.replace(/^\n/, '') });
+    const sel = getSel();
+    if (blocks.length && sel && !deleted) insertBlocks(sel, blocks, pieces[0].openStart, pieces[pieces.length - 1].openEnd);
+  }
+
+  // Insère des blocs à la place de la sélection. openStart / openEnd : le
+  // premier / dernier morceau était coupé, il se fond dans le texte autour.
+  function insertBlocks(sel, blocks, openStart = false, openEnd = false) {
+    snapshot();
+    const at = isCollapsed(sel) ? sel.a : removeRange(sel);
+    const b = note.blocks[at.i];
+    let last = blocks[blocks.length - 1];
+    let focusPos = lengthOf(last);
+    if (!isTextual(b)) {
+      note.blocks.splice(at.i + (at.off ? 1 : 0), 0, ...blocks);
+    } else {
+      const before = b.text.slice(0, at.off);
+      const after = b.text.slice(at.off);
+      const list = [...blocks];
+      const out = [];
+      if (before) {
+        const first = list[0];
+        if (isTextual(first) && (openStart || first.type === 'text')) {
+          b.text = before + first.text;
+          list.shift();
+          if (last === first) { last = b; focusPos = b.text.length; }
+        } else b.text = before.replace(/\n$/, '');
+        out.push(b);
+      }
+      out.push(...list);
+      if (after) {
+        const melt = isTextual(last) && (openEnd || last.type === 'text') && (before || b.type === 'text');
+        if (melt) last.text += after;
+        else if (before) out.push({ ...store.newBlock('text'), text: after.replace(/^\n/, '') });
+        else { b.text = after.replace(/^\n/, ''); out.push(b); }
+      }
+      note.blocks.splice(at.i, 1, ...out);
     }
     render();
-    focusBlock(last.id, focusPos);
+    if (isTextual(last)) focusBlock(last.id, focusPos);
+    else setCaret({ i: index(last.id), off: 1 });
     touch();
   }
 
@@ -686,6 +1108,7 @@ export function createEditor(note, { onBack, onDeleted, onChangeProject, onToPro
     }
     if (!newBlocks.length) return;
 
+    snapshot();
     let at = note.blocks.length;
     const target = lastFocus && index(lastFocus.id);
     if (target != null && target >= 0) {
@@ -706,7 +1129,10 @@ export function createEditor(note, { onBack, onDeleted, onChangeProject, onToPro
     normalize();
     render();
     const after = note.blocks.slice(at + newBlocks.length).find(isTextual);
-    if (after) lastFocus = { id: after.id, start: 0, end: 0 };
+    if (after) {
+      lastFocus = { id: after.id, start: 0, end: 0 };
+      if (document.activeElement === blocksEl) focusBlock(after.id, 0);
+    }
     touch();
   }
 
@@ -726,6 +1152,7 @@ export function createEditor(note, { onBack, onDeleted, onChangeProject, onToPro
   let deleted = false;
   const onHide = () => { if (document.visibilityState === 'hidden') save.flush(); };
   document.addEventListener('visibilitychange', onHide);
+  document.addEventListener('selectionchange', onSelection);
 
   render();
   requestAnimationFrame(() => autosize(title));
@@ -739,6 +1166,8 @@ export function createEditor(note, { onBack, onDeleted, onChangeProject, onToPro
     },
     async destroy() {
       document.removeEventListener('visibilitychange', onHide);
+      document.removeEventListener('selectionchange', onSelection);
+      undoToast?.remove();
       vv?.removeEventListener('resize', placeBar);
       vv?.removeEventListener('scroll', placeBar);
       if (deleted) return;
