@@ -147,7 +147,7 @@ export async function sessionSheet(session = null, defaults = {}) {
           paintCount();
           paintGroupCounts();
         },
-      }, h('span', { class: 'sel-box' }, icon('check')), h('span', { class: 'cal-pick-title' }, t.title || 'Sans titre'), dateChip(t));
+      }, h('span', { class: 'sel-box' }, icon('check')), h('span', { class: 'cal-pick-text' }, h('span', { class: 'cal-pick-title' }, t.title || 'Sans titre'), dateChip(t)));
       return el;
     };
     const paintCount = () => { countText.textContent = chosen.size ? `Tâches de la session (${chosen.size})` : 'Tâches de la session'; };
