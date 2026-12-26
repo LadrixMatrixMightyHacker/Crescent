@@ -478,7 +478,7 @@ export async function syncNoteTasks(note) {
   changed('task', null);
 }
 
-// Une tâche liée à une note, modifiée depuis Tâches ou le Gantt : on reporte
+// Une tâche liée à une note, modifiée depuis Tâches ou le Calendrier : on reporte
 // le changement dans la note.
 async function pushTaskToNote(task, removed = false) {
   if (!task.noteId) return;
@@ -538,6 +538,45 @@ export async function deleteTask(id) {
   await pushTaskToNote(task, true);
   await db.put('tasks', { id, deleted: true, updatedAt: Date.now(), device: await deviceId() });
   changed('task', id);
+}
+
+/* ---------- Sessions de travail (Calendrier) ---------- */
+// { date: 'AAAA-MM-JJ', start: 'HH:MM', minutes, title, taskIds } : les tâches sont
+// citées par leur identifiant, une tâche supprimée disparaît donc de l'affichage.
+
+export async function listSessions() {
+  return (await db.getAll('sessions')).filter((s) => !s.deleted)
+    .sort((a, b) => a.date.localeCompare(b.date) || a.start.localeCompare(b.start) || (a.createdAt || 0) - (b.createdAt || 0));
+}
+
+export async function getSession(id) {
+  const s = await db.get('sessions', id);
+  return s && !s.deleted ? s : null;
+}
+
+async function putSession(session) {
+  session.updatedAt = Date.now();
+  session.device = await deviceId();
+  await db.put('sessions', session);
+  changed('session', session.id);
+  return session;
+}
+
+export async function createSession(fields) {
+  return putSession({ id: uid(), title: '', taskIds: [], createdAt: Date.now(), deleted: false, ...fields });
+}
+
+export async function updateSession(id, fields) {
+  const session = await getSession(id);
+  return session ? putSession({ ...session, ...fields }) : null;
+}
+
+export async function deleteSession(id) {
+  await putSession({ id, deleted: true });
+}
+
+export async function restoreSession(session) {
+  return putSession({ ...session, deleted: false });
 }
 
 // Avancement d'un projet : part des tâches terminées.

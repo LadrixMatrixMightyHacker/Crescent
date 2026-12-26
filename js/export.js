@@ -423,7 +423,7 @@ export async function exportNotes(notes, format, { archiveName } = {}) {
 }
 
 // Sauvegarde complète : toutes les notes lisibles en Markdown, plus une copie
-// exacte des données (notes, projets, tâches, photos, fichiers) pour pouvoir
+// exacte des données (notes, projets, tâches, sessions, photos, fichiers) pour pouvoir
 // tout restaurer avec « Restaurer une sauvegarde ».
 export async function exportEverything() {
   const busy = toast('Préparation de la sauvegarde…', { duration: 0 });
@@ -433,6 +433,7 @@ export async function exportEverything() {
     const notes = alive(await db.getAll('notes'));
     const projects = alive(await db.getAll('projects'));
     const tasks = alive(await db.getAll('tasks'));
+    const sessions = alive(await db.getAll('sessions'));
     const fileRecs = (await db.getAll('files')).filter((f) => !f.deleted);
     const lockMeta = await db.get('meta', 'lock');
     // Les notes verrouillées restent chiffrées dans la sauvegarde (pas de copie lisible).
@@ -443,8 +444,8 @@ export async function exportEverything() {
       if (f.blob) entries.push({ name: `donnees/fichiers/${f.id}`, data: f.blob });
     }
     const raw = {
-      app: 'Crescent', version: 4, exportedAt: new Date().toISOString(),
-      projects, tasks, notes, files, lock: lockMeta ? clean(lockMeta) : null,
+      app: 'Crescent', version: 5, exportedAt: new Date().toISOString(),
+      projects, tasks, sessions, notes, files, lock: lockMeta ? clean(lockMeta) : null,
     };
     entries.push({ name: 'crescent-donnees.json', data: JSON.stringify(raw, null, 2) });
     await saveBlob(await makeZip(entries), `Crescent - sauvegarde - ${today()}.zip`);
@@ -514,7 +515,7 @@ export async function restoreBackup(file) {
   }
   if (data?.app !== 'Crescent' || !Array.isArray(data.notes)) throw new Error('Ce fichier ne vient pas de Crescent.');
 
-  const counts = { notes: 0, projects: 0, tasks: 0, files: 0, same: 0, lockedSkipped: 0 };
+  const counts = { notes: 0, projects: 0, tasks: 0, sessions: 0, files: 0, same: 0, lockedSkipped: 0 };
   const localLock = await db.get('meta', 'lock');
   let sameLock = true;
   if (data.lock) {
@@ -530,6 +531,7 @@ export async function restoreBackup(file) {
   };
   for (const p of data.projects || []) await take('projects', p, 'projects');
   for (const t of data.tasks || []) await take('tasks', t, 'tasks');
+  for (const s of data.sessions || []) await take('sessions', s, 'sessions');
   for (const n of data.notes) {
     if (n.locked && n.sealed && !sameLock) { counts.lockedSkipped += 1; continue; }
     await take('notes', n, 'notes');

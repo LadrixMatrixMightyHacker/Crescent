@@ -16,7 +16,7 @@ export const syncBus = new EventTarget();
 
 const MAX_FILE = 50 * 1024 * 1024;
 const CRYPTO_ROW = '__crypto';
-const KINDS = { note: 'notes', project: 'projects', task: 'tasks', file: 'files', lock: 'meta' };
+const KINDS = { note: 'notes', project: 'projects', task: 'tasks', session: 'sessions', file: 'files', lock: 'meta' };
 
 let state = { level: '', text: '', busy: false };
 let key = null; // clé de chiffrement de la synchro (en mémoire)
@@ -210,7 +210,7 @@ async function changeKeyNow(passphrase) {
 
 // Tout ce qui est sur l'appareil est à renvoyer au serveur.
 async function resendEverything() {
-  for (const storeName of ['notes', 'projects', 'tasks', 'files']) {
+  for (const storeName of ['notes', 'projects', 'tasks', 'sessions', 'files']) {
     for (const r of await db.getAll(storeName)) {
       const next = { ...r, syncedAt: 0 };
       if (storeName === 'files') { next.uploaded = false; next.blobRev = Date.now(); }
@@ -236,6 +236,7 @@ async function localRecords() {
   for (const n of await db.getAll('notes')) out.push(['note', n.id, n]);
   for (const p of await db.getAll('projects')) out.push(['project', p.id, p]);
   for (const t of await db.getAll('tasks')) out.push(['task', t.id, t]);
+  for (const s of await db.getAll('sessions')) out.push(['session', s.id, s]);
   for (const f of await db.getAll('files')) out.push(['file', f.id, f]);
   const lockMeta = await db.get('meta', 'lock');
   if (lockMeta) out.push(['lock', 'lock', lockMeta]);

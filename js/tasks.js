@@ -7,7 +7,7 @@ const STATUS = store.TASK_STATUSES;
 const NEXT = { todo: 'doing', doing: 'done', done: 'todo' };
 const statusLabel = (key) => STATUS.find((s) => s.key === key)?.label || '';
 
-function tile(project, cls = 'small') {
+export function tile(project, cls = 'small') {
   const el = h('span', { class: `ptile ${cls}`, html: projectIconSVG(project.icon) });
   el.style.setProperty('--pc', store.projectColor(project));
   return el;
@@ -17,12 +17,12 @@ function tile(project, cls = 'small') {
 
 const MONTHS = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
 
-function parseISO(iso) {
+export function parseISO(iso) {
   const [y, m, d] = iso.split('-').map(Number);
   return new Date(y, m - 1, d);
 }
 
-function addDays(iso, n) {
+export function addDays(iso, n) {
   const d = parseISO(iso);
   d.setDate(d.getDate() + n);
   return store.todayISO(d);
@@ -52,7 +52,7 @@ export function dueState(task) {
   return '';
 }
 
-function dateChip(task) {
+export function dateChip(task) {
   if (!task.due && !task.start) return null;
   const st = dueState(task);
   const text = task.due
@@ -63,25 +63,27 @@ function dateChip(task) {
 
 /* ---------- Carte de tâche ---------- */
 
+// Coche ou décoche une tâche, avec « Annuler » quand elle vient d'être terminée.
+export async function toggleDone(task, onChange) {
+  const before = task.status;
+  task.status = before === 'done' ? 'todo' : 'done';
+  await store.saveTask(task);
+  if (task.status === 'done') {
+    toast('Tâche terminée', { duration: 5000, action: 'Annuler', onAction: async () => {
+      const t = await store.getTask(task.id);
+      if (!t) return;
+      t.status = before;
+      await store.saveTask(t);
+      onChange?.();
+    } });
+  }
+  onChange?.();
+}
+
 function taskCard(task, projects, { onChange, showProject = true, draggable = false, statusChip = false } = {}) {
   const project = task.projectId ? projects.get(task.projectId) : null;
   const done = task.status === 'done';
-  const toggle = async (e) => {
-    e.stopPropagation();
-    const before = task.status;
-    task.status = done ? 'todo' : 'done';
-    await store.saveTask(task);
-    if (task.status === 'done') {
-      toast('Tâche terminée', { duration: 5000, action: 'Annuler', onAction: async () => {
-        const t = await store.getTask(task.id);
-        if (!t) return;
-        t.status = before;
-        await store.saveTask(t);
-        onChange?.();
-      } });
-    }
-    onChange?.();
-  };
+  const toggle = (e) => { e.stopPropagation(); toggleDone(task, onChange); };
   const advance = async (e) => {
     e.stopPropagation();
     task.status = NEXT[task.status];
@@ -233,7 +235,7 @@ export function taskSheet(task = null, defaults = {}) {
           h('a', { class: 'link', href: t.projectId ? `#/projects/${t.projectId}/${t.noteId}` : `#/notes/${t.noteId}`, onclick: () => close(false) }, 'Ouvrir la note')) : null,
         dateRow,
         autoRow,
-        h('label', { class: 'reveal' }, milestone, 'Jalon : une date clé, affichée en losange sur le Gantt'),
+        h('label', { class: 'reveal' }, milestone, 'Jalon : une date clé, affichée en losange dans le Calendrier'),
         h('div', { class: 'section-label' }, 'Description'), notes,
         err,
         h('div', { class: 'sheet-actions' },

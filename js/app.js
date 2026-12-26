@@ -8,15 +8,15 @@ import { PROJECT_ICONS, projectIconSVG } from './projicons.js';
 import * as sync from './sync.js';
 import * as archive from './archive.js';
 import { renderBoard, renderAllTasks, taskSheet, progressBar, isEntering } from './tasks.js';
-import { renderGantt, exitGanttFull } from './gantt.js';
+import { renderCalendar, newSession, isDraggingSession } from './calendar.js';
 
-export const APP_VERSION = '1.3.14';
+export const APP_VERSION = '1.4.0';
 
 const NAV = [
   { name: 'notes', label: 'Notes', icon: 'notes' },
   { name: 'tasks', label: 'Tâches', icon: 'tasks' },
   { name: 'projects', label: 'Projets', icon: 'projects' },
-  { name: 'gantt', label: 'Gantt', icon: 'gantt' },
+  { name: 'calendar', label: 'Calendrier', icon: 'today' },
 ];
 
 /* ---------- Squelette ---------- */
@@ -58,7 +58,7 @@ const tabbar = h('nav', { class: 'tabbar' },
     icon(item.icon), h('span', {}, item.label))),
 );
 
-const fab = h('button', { class: 'fab', 'aria-label': 'Nouveau', onclick: () => (view?.startsWith('tasks') || view?.startsWith('gantt') ? newTaskFromFab() : newNote()) }, icon('plus'));
+const fab = h('button', { class: 'fab', 'aria-label': 'Nouveau', onclick: () => (view?.startsWith('calendar') ? newSession() : view?.startsWith('tasks') ? newTaskFromFab() : newNote()) }, icon('plus'));
 
 async function newTaskFromFab() {
   const { id: hashId, projectId } = parseHash();
@@ -103,13 +103,12 @@ async function route() {
   document.body.dataset.view = r.tasks ? 'tasks' : name;
   document.body.classList.toggle('editing', !!id && (name === 'notes' || name === 'projects'));
 
-  const key = r.tasks ? `tasks:${projectId}` : name === 'projects' && projectId ? `project:${projectId}` : name === 'tasks' || name === 'gantt' ? `${name}:${id || ''}` : name;
+  const key = r.tasks ? `tasks:${projectId}` : name === 'projects' && projectId ? `project:${projectId}` : name === 'tasks' || name === 'calendar' ? `${name}:${id || ''}` : name;
   if (!r.tasks && (name === 'notes' || projectId) && view === key && notesState) {
     await openNote(id);
     return;
   }
   await closeEditor();
-  if (name !== 'gantt') exitGanttFull();
   view = key;
   main.scrollTop = 0;
   if (name === 'notes') return renderNotes(id);
@@ -120,7 +119,8 @@ async function route() {
   if (name === 'projects') return renderProjects();
   if (name === 'settings') return renderSettings();
   if (name === 'tasks') return renderTasks();
-  if (name === 'gantt') return renderGanttView(id);
+  if (name === 'gantt') { location.replace(`#/calendar${id ? `/${id}` : ''}`); return; } // anciens liens
+  if (name === 'calendar') return renderCalendarView(id);
   location.hash = '#/notes';
 }
 
@@ -298,7 +298,7 @@ async function renderNoteSpace({ id, project = null }) {
       ),
       h('div', { class: 'list-actions project-actions' },
         h('a', { class: 'icon-btn', href: projectTasksHref(project.id), 'aria-label': 'Tâches du projet', title: 'Tâches du projet' }, icon('tasks')),
-        h('a', { class: 'icon-btn', href: `#/gantt/${project.id}`, 'aria-label': 'Gantt du projet', title: 'Gantt du projet' }, icon('gantt')),
+        h('a', { class: 'icon-btn', href: `#/calendar/${project.id}`, 'aria-label': 'Planifier les tâches du projet', title: 'Planifier les tâches du projet' }, icon('today')),
         h('button', { class: 'icon-btn', 'aria-label': 'Modifier le projet', title: 'Nom, couleur et icône', onclick: () => editProject(project) }, icon('edit')),
         h('button', { class: 'icon-btn', 'aria-label': 'Plus d’actions sur le projet', title: 'Plus d’actions', onclick: (e) => projectMenu(e.currentTarget, project) }, icon('more')),
         h('button', { class: 'icon-btn', 'aria-label': 'Sélectionner des notes', title: 'Sélectionner (exporter ou supprimer)', onclick: () => setSelecting(true) }, icon('select')),
@@ -986,23 +986,21 @@ async function renderProjectTasks(id) {
         h('div', {}, h('h1', {}, project.name), h('div', { class: 'sub' }, 'Tâches du projet')),
       ),
       h('div', { class: 'header-actions' },
-        h('a', { class: 'icon-btn', href: `#/gantt/${project.id}`, 'aria-label': 'Gantt du projet', title: 'Gantt du projet' }, icon('gantt')),
+        h('a', { class: 'icon-btn', href: `#/calendar/${project.id}`, 'aria-label': 'Planifier les tâches du projet', title: 'Planifier les tâches du projet' }, icon('today')),
         h('button', { class: 'btn btn-primary wide-only', onclick: onNew }, icon('plus'), 'Nouvelle tâche'),
       )),
   });
 }
 
-/* ---------- Gantt ---------- */
+/* ---------- Calendrier ---------- */
 
-async function renderGanttView(id) {
-  const filter = id === 'none' ? null : id || undefined;
-  await renderGantt(main, {
-    filter,
-    onFilter: (f) => { location.hash = f === undefined ? '#/gantt' : `#/gantt/${f === null ? 'none' : f}`; },
-    header: (onNew) => pageHeader('Gantt', 'Tes tâches datées dans le temps', [
-      h('a', { class: 'btn wide-only', href: filter ? projectTasksHref(filter) : '#/tasks' }, icon('tasks'), 'Tâches'),
+async function renderCalendarView(id) {
+  await renderCalendar(main, {
+    filter: id === 'none' ? null : id || undefined,
+    onFilter: (f) => { location.hash = f === undefined ? '#/calendar' : `#/calendar/${f === null ? 'none' : f}`; },
+    header: (onNew) => pageHeader('Calendrier', '', [
       h('a', { class: 'icon-btn narrow-only', href: '#/settings', 'aria-label': 'Réglages' }, icon('gear')),
-      h('button', { class: 'btn btn-primary wide-only', onclick: onNew }, icon('plus'), 'Nouvelle tâche'),
+      h('button', { class: 'btn btn-primary wide-only', onclick: onNew }, icon('plus'), 'Nouvelle session'),
     ]),
   });
 }
@@ -1094,7 +1092,7 @@ async function renderSettings() {
     ),
     h('section', { class: 'panel settings' },
       h('h2', {}, 'Sauvegarde'),
-      h('p', { class: 'muted' }, 'Une archive .zip avec tes notes lisibles en Markdown, leurs photos et fichiers, et une copie exacte de tes notes, projets et tâches. Les notes verrouillées y restent chiffrées. Garde-la sur une clé USB ou un autre disque.'),
+      h('p', { class: 'muted' }, 'Une archive .zip avec tes notes lisibles en Markdown, leurs photos et fichiers, et une copie exacte de tes notes, projets, tâches et sessions de travail. Les notes verrouillées y restent chiffrées. Garde-la sur une clé USB ou un autre disque.'),
       h('p', { class: backupAge > 30 ? 'warn-text' : 'muted small' }, lastSaved ? `Dernière sauvegarde : ${longDate(new Date(lastSaved)).toLowerCase()}.` : 'Aucune sauvegarde faite depuis cet appareil.'),
       h('div', { class: 'row' },
         h('button', { class: 'btn btn-primary', onclick: async () => { await exportEverything(); renderSettings(); } }, icon('export'), 'Tout sauvegarder'),
@@ -1126,6 +1124,7 @@ function pickRestore() {
       if (c.notes) parts.push(`${c.notes} note${c.notes > 1 ? 's' : ''}`);
       if (c.projects) parts.push(`${c.projects} projet${c.projects > 1 ? 's' : ''}`);
       if (c.tasks) parts.push(`${c.tasks} tâche${c.tasks > 1 ? 's' : ''}`);
+      if (c.sessions) parts.push(`${c.sessions} session${c.sessions > 1 ? 's' : ''} de travail`);
       if (c.files) parts.push(`${c.files} photo${c.files > 1 ? 's' : ''} ou fichier${c.files > 1 ? 's' : ''}`);
       let msg = parts.length ? `Restauré : ${parts.join(', ')}.` : 'Rien à restaurer : cet appareil est déjà à jour.';
       if (c.lockedSkipped) msg += ` ${c.lockedSkipped} note${c.lockedSkipped > 1 ? 's verrouillées ignorées' : ' verrouillée ignorée'} (autre mot de passe de verrou).`;
@@ -1156,10 +1155,10 @@ const onDataChange = debounce(async () => {
 let redrawTimer = null;
 function redrawTasks() {
   clearTimeout(redrawTimer);
-  if (view?.startsWith('tasks:') && isEntering()) { redrawTimer = setTimeout(redrawTasks, 300); return; }
+  if ((view?.startsWith('tasks:') && isEntering()) || (view?.startsWith('calendar') && isDraggingSession())) { redrawTimer = setTimeout(redrawTasks, 300); return; }
   if (view === 'tasks:') renderTasks();
   else if (view?.startsWith('tasks:')) renderProjectTasks(parseHash().projectId);
-  else if (view?.startsWith('gantt')) renderGanttView(parseHash().id);
+  else if (view?.startsWith('calendar')) renderCalendarView(parseHash().id);
 }
 sync.syncBus.addEventListener('pulled', redrawTasks);
 store.bus.addEventListener('change', onDataChange);

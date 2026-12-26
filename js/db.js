@@ -1,6 +1,6 @@
 // Stockage local (IndexedDB) : tout reste sur l'appareil, même sans réseau.
 const DB_NAME = 'crescent';
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 
 let dbPromise = null;
 
@@ -8,7 +8,7 @@ export function openDB() {
   if (!dbPromise) {
     dbPromise = new Promise((resolve, reject) => {
       const req = indexedDB.open(DB_NAME, DB_VERSION);
-      req.onupgradeneeded = () => {
+      req.onupgradeneeded = (e) => {
         const db = req.result;
         if (!db.objectStoreNames.contains('notes')) {
           db.createObjectStore('notes', { keyPath: 'id' });
@@ -24,6 +24,12 @@ export function openDB() {
         }
         if (!db.objectStoreNames.contains('meta')) {
           db.createObjectStore('meta', { keyPath: 'key' });
+        }
+        if (!db.objectStoreNames.contains('sessions')) {
+          db.createObjectStore('sessions', { keyPath: 'id' });
+          // Une ancienne version a pu ignorer des sessions déjà reçues d'un autre
+          // appareil : la prochaine synchronisation relit tout depuis le début.
+          if (e.oldVersion) req.transaction.objectStore('meta').delete('cursor');
         }
       };
       req.onsuccess = () => resolve(req.result);
