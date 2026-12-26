@@ -26,6 +26,7 @@ export const icons = {
   // Logo Crescent : croissant de lune qui se lève sur l'horizon.
   logo: `<svg viewBox="0 0 64 44" aria-hidden="true"><defs><clipPath id="cr-sky"><rect width="64" height="27"/></clipPath><mask id="cr-cut"><rect width="64" height="44" fill="#fff"/><circle cx="40.5" cy="14.6" r="12.6" fill="#000"/></mask></defs><g clip-path="url(#cr-sky)"><circle cx="34.5" cy="19.5" r="14" fill="#EDE8DA" mask="url(#cr-cut)"/></g><line x1="6" y1="27" x2="58" y2="27" stroke="#F4F4F2" stroke-width="3.6" stroke-linecap="round"/><line x1="23" y1="34.5" x2="41" y2="34.5" stroke="#5A5A62" stroke-width="3.6" stroke-linecap="round"/></svg>`,
   today: svg('<rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/>' + P('M3.5 10h17M8 3v4M16 3v4')),
+  clock: svg('<circle cx="12" cy="12" r="8.5"/>' + P('M12 7.5V12l3 2')),
   tasks: svg('<rect x="4" y="4" width="16" height="16" rx="2.5"/>' + P('m8.5 12.2 2.4 2.4 4.8-5')),
   notes: svg(P('M7 3.5h7.5L19 8v12.5H7Z') + P('M14.5 3.5V8H19M10 12.5h6M10 16h6')),
   projects: svg(P('M3.5 6.5a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2v9.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2Z')),

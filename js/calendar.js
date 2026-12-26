@@ -108,15 +108,15 @@ export async function sessionSheet(session = null, defaults = {}) {
   return new Promise((resolve) => {
     const title = h('input', { class: 'field', placeholder: 'Nom (facultatif)', 'aria-label': 'Nom de la session', value: s.title || '' });
     const date = h('input', { class: 'field', type: 'date', value: s.date, required: true });
-    const start = h('input', { class: 'field', type: 'time', value: s.start, required: true });
-    const end = h('input', { class: 'field', type: 'time', value: toHM(toMin(s.start) + s.minutes), required: true });
+    const start = h('input', { type: 'time', value: s.start, required: true, 'aria-label': 'Début' });
+    const end = h('input', { type: 'time', value: toHM(toMin(s.start) + s.minutes), required: true, 'aria-label': 'Fin' });
     let minutes = s.minutes;
-    const chips = DURATIONS.map((m) => [m, h('button', { class: 'quick-chip', type: 'button', onclick: () => { minutes = m; paintTimes(true); } }, durationLabel(m))]);
-    const lengthText = h('span', { class: 'section-label' });
+    const length = h('select', { 'aria-label': 'Durée', onchange: () => { minutes = +length.value; paintTimes(true); } });
     function paintTimes(moveEnd = false) {
       if (moveEnd && start.value) end.value = toHM(toMin(start.value) + minutes);
-      lengthText.textContent = minutes ? `Durée : ${durationLabel(minutes)}` : 'Durée';
-      for (const [m, b] of chips) { b.classList.toggle('on', m === minutes); b.setAttribute('aria-pressed', String(m === minutes)); }
+      // Une durée hors de la liste (1 h 15…) y est ajoutée, pour rester lisible.
+      const all = [...new Set([...DURATIONS, minutes])].sort((a, b) => a - b);
+      length.replaceChildren(...all.map((m) => h('option', { value: m, selected: m === minutes }, m ? durationLabel(m) : 'Durée')));
     }
     // Changer le début garde la durée ; changer la fin change la durée (après minuit : le lendemain).
     start.addEventListener('change', () => paintTimes(true));
@@ -127,7 +127,6 @@ export async function sessionSheet(session = null, defaults = {}) {
     });
 
     // Tâches : celles choisies en tête, puis celles encore à faire, par projet.
-    const search = h('input', { class: 'field', type: 'search', placeholder: 'Chercher une tâche…', 'aria-label': 'Chercher une tâche', oninput: () => paintTasks() });
     const countText = h('div', { class: 'section-label' });
     const foldAllSlot = h('span', {});
     const list = h('div', { class: 'pick-list cal-pick' });
@@ -156,21 +155,18 @@ export async function sessionSheet(session = null, defaults = {}) {
     const groupCount = (g) => { const n = g.tasks.filter((t) => chosen.has(t.id)).length; return n ? `${n}/${g.tasks.length}` : String(g.tasks.length); };
     const paintGroupCounts = () => groups.forEach((g) => { list.querySelector(`.cal-fold[data-key="${g.key}"] .count`).textContent = groupCount(g); });
     function paintTasks() {
-      const words = search.value.toLocaleLowerCase('fr').split(/\s+/).filter(Boolean);
-      const name = (t) => projectsById.get(t.projectId)?.name || 'Sans projet';
-      const found = choices.filter((t) => { const hay = `${t.title} ${name(t)}`.toLocaleLowerCase('fr'); return words.every((w) => hay.includes(w)); });
-      const rows = found.filter((t) => first.has(t.id)).map(row);
-      const rest = found.filter((x) => !first.has(x.id)).sort((a, b) => (at(a) === at(b) ? 0 : at(a) - at(b)) || byDue(a, b));
+      const rows = choices.filter((t) => first.has(t.id)).map(row);
+      const rest = choices.filter((x) => !first.has(x.id)).sort((a, b) => (at(a) === at(b) ? 0 : at(a) - at(b)) || byDue(a, b));
       groups = groupByProject(rest, projectsById);
       const folded = readFold();
       for (const g of groups) {
-        const closed = !words.length && folded.has(g.key); // une recherche déplie tout
+        const closed = folded.has(g.key);
         rows.push(foldHead(g, closed, groupCount(g), paintTasks));
         if (!closed) rows.push(...g.tasks.map(row));
       }
-      foldAllSlot.replaceChildren(...[words.length ? null : foldAll(groups, paintTasks)].filter(Boolean));
+      foldAllSlot.replaceChildren(...[foldAll(groups, paintTasks)].filter(Boolean));
       const top = list.scrollTop;
-      list.replaceChildren(...(rows.length ? rows : [h('p', { class: 'muted small' }, choices.length ? 'Aucune tâche ne correspond.' : 'Aucune tâche à faire pour l’instant.')]));
+      list.replaceChildren(...(rows.length ? rows : [h('p', { class: 'muted small' }, 'Aucune tâche à faire pour l’instant.')]));
       list.scrollTop = top;
     }
 
@@ -202,13 +198,9 @@ export async function sessionSheet(session = null, defaults = {}) {
         h('h2', {}, isNew ? 'Nouvelle session de travail' : 'Session de travail'),
         title,
         h('label', { class: 'stack-tight' }, h('span', { class: 'section-label' }, 'Jour'), date),
-        h('div', { class: 'date-row' },
-          h('label', {}, h('span', { class: 'section-label' }, 'Début'), start),
-          h('label', {}, h('span', { class: 'section-label' }, 'Fin'), end)),
-        lengthText,
-        h('div', { class: 'quick-chips' }, ...chips.map(([, b]) => b)),
+        h('div', { class: 'stack-tight' }, h('span', { class: 'section-label' }, 'Horaire'),
+          h('div', { class: 'field time-line' }, icon('clock'), start, h('span', { class: 'muted', 'aria-hidden': 'true' }, '→'), end, length)),
         h('div', { class: 'cal-pick-top' }, countText, foldAllSlot),
-        choices.length > 6 ? search : null,
         list,
         err,
         h('div', { class: 'sheet-actions' },
@@ -218,8 +210,8 @@ export async function sessionSheet(session = null, defaults = {}) {
           h('button', { class: 'btn btn-primary', type: 'submit' }, isNew ? 'Ajouter' : 'Enregistrer'),
         )),
     );
-    // Cocher une tâche ou choisir une durée compte comme une saisie : un toucher à côté ne ferme plus.
-    overlay.addEventListener('click', (e) => { if (e.target.closest('.pick-row, .quick-chip')) overlay.dispatchEvent(new Event('change')); });
+    // Cocher une tâche compte comme une saisie : un toucher à côté ne ferme plus.
+    overlay.addEventListener('click', (e) => { if (e.target.closest('.pick-row')) overlay.dispatchEvent(new Event('change')); });
     closeOutside(overlay, () => close(null));
     openDialog(overlay, () => close(null));
     paintTimes();
