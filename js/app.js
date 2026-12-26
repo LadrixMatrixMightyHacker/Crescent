@@ -9,8 +9,9 @@ import * as sync from './sync.js';
 import * as archive from './archive.js';
 import { renderBoard, renderAllTasks, taskSheet, progressBar, isEntering, dueState, dayLabel } from './tasks.js';
 import { renderCalendar, newSession, isDraggingSession } from './calendar.js';
+import { renderGantt, exitGanttFull, isDraggingBar } from './gantt.js';
 
-export const APP_VERSION = '1.6.6';
+export const APP_VERSION = '1.7.0';
 
 const NAV = [
   { name: 'notes', label: 'Notes', icon: 'notes' },
@@ -61,6 +62,7 @@ const FAB = {
   notes: { label: 'Nouvelle note', run: () => newNote() },
   projects: { label: 'Nouveau projet', run: () => createProjectFlow() },
   tasks: { label: 'Nouvelle tâche', run: () => newTaskFromFab() },
+  gantt: { label: 'Nouvelle tâche', run: () => newTaskFromFab() },
   calendar: { label: 'Nouvelle session', run: () => newSession() },
 };
 const fabFor = () => FAB[view?.split(':')[0]] || FAB.notes; // dans un projet ouvert (« project:<id> »), une note
@@ -86,8 +88,9 @@ let view = null; // clé de l'écran affiché (« notes », « project:<id> »�
 function parseHash() {
   const parts = location.hash.replace(/^#\/?/, '').split('/').map((p) => decodeURIComponent(p));
   const name = parts[0] || 'notes';
-  // Les tâches d'un projet se lisent dans l'onglet Projets : #/projects/<id>/taches
-  if (name === 'projects' && parts[1] && parts[2] === 'taches') return { name, projectId: parts[1], id: null, tasks: true };
+  // Les tâches et le Gantt d'un projet se lisent dans l'onglet Projets : #/projects/<id>/taches ou /gantt
+  const sub = name === 'projects' && parts[1] && { taches: 'tasks', gantt: 'gantt' }[parts[2]];
+  if (sub) return { name, projectId: parts[1], id: null, sub };
   if (name === 'projects') return { name, projectId: parts[1] || null, id: parts[2] || null };
   return { name, id: parts[1] || null };
 }
@@ -112,27 +115,28 @@ async function route() {
   if (name === 'tasks' && id) { location.replace(id === 'none' ? '#/tasks' : projectTasksHref(id)); return; } // anciens liens
   document.querySelectorAll('[data-route]').forEach((a) => markCurrent(a, a.dataset.route === name));
   document.querySelectorAll('[data-project]').forEach((a) => markCurrent(a, a.dataset.project === projectId));
-  document.body.dataset.view = r.tasks ? 'tasks' : name;
+  document.body.dataset.view = r.sub || name;
   document.body.classList.toggle('editing', !!id && (name === 'notes' || name === 'projects'));
 
-  const key = r.tasks ? `tasks:${projectId}` : name === 'projects' && projectId ? `project:${projectId}` : name === 'tasks' || name === 'calendar' ? `${name}:${id || ''}` : name;
-  if (!r.tasks && (name === 'notes' || projectId) && view === key && notesState) {
+  const key = r.sub ? `${r.sub}:${projectId}` : name === 'projects' && projectId ? `project:${projectId}` : name === 'tasks' || name === 'calendar' ? `${name}:${id || ''}` : name;
+  if (!r.sub && (name === 'notes' || projectId) && view === key && notesState) {
     await openNote(id);
     return;
   }
   await closeEditor();
+  if (r.sub !== 'gantt') exitGanttFull();
   view = key;
   fab.setAttribute('aria-label', fabFor().label);
   main.scrollTop = 0;
   if (name === 'notes') return renderNotes(id);
-  if (r.tasks) { notesState = null; return renderProjectTasks(projectId); }
+  if (r.sub) { notesState = null; return r.sub === 'gantt' ? renderProjectGantt(projectId) : renderProjectTasks(projectId); }
   if (name === 'projects' && projectId) return renderProject(projectId, id);
   notesState = null;
   if (name === 'today') { location.replace('#/notes'); return; }
   if (name === 'projects') return renderProjects();
   if (name === 'settings') return renderSettings();
   if (name === 'tasks') return renderTasks();
-  if (name === 'gantt') { location.replace(`#/calendar${id ? `/${id}` : ''}`); return; } // anciens liens
+  if (name === 'gantt') { location.replace(id && id !== 'none' ? projectGanttHref(id) : '#/calendar'); return; } // anciens liens
   if (name === 'calendar') return renderCalendarView(id);
   location.hash = '#/notes';
 }
@@ -141,6 +145,10 @@ window.addEventListener('hashchange', route);
 
 function projectTasksHref(id) {
   return `#/projects/${encodeURIComponent(id)}/taches`;
+}
+
+function projectGanttHref(id) {
+  return `#/projects/${encodeURIComponent(id)}/gantt`;
 }
 
 function noteHref(note) {
@@ -184,11 +192,12 @@ export function projectTile(project, cls = '', place = 0) {
   return tile;
 }
 
-// Notes et Tâches d'un même projet : deux vues, un seul interrupteur.
+// Notes, Tâches et Gantt d'un même projet : trois vues, un seul interrupteur.
 function projectViews(project, current) {
   const link = (key, label, href) => h('a', { href, class: key === current ? 'active' : '', 'aria-current': key === current ? 'page' : null }, label);
   return h('nav', { class: 'segmented view-switch', 'aria-label': 'Vues du projet' },
-    link('notes', 'Notes', `#/projects/${project.id}`), link('tasks', 'Tâches', projectTasksHref(project.id)));
+    link('notes', 'Notes', `#/projects/${project.id}`), link('tasks', 'Tâches', projectTasksHref(project.id)),
+    link('gantt', 'Gantt', projectGanttHref(project.id)));
 }
 
 function stateChip(project, onclick) {
@@ -1029,19 +1038,28 @@ async function renderTasks() {
 async function renderProjectTasks(id) {
   const project = await store.getProject(id);
   if (!project) { location.replace('#/projects'); return; }
-  await renderBoard(main, {
-    project,
-    header: (onNew) => h('header', { class: 'page-header project-tasks-head' },
-      h('div', { class: 'page-title' },
-        projectTile(project),
-        h('div', {}, h('h1', {}, project.name)),
-      ),
-      h('div', { class: 'header-actions' },
-        projectViews(project, 'tasks'),
-        h('a', { class: 'icon-btn', href: `#/calendar/${project.id}`, 'aria-label': 'Planifier les tâches du projet', title: 'Planifier les tâches du projet' }, icon('today')),
-        h('button', { class: 'btn btn-primary wide-only', onclick: onNew }, icon('plus'), 'Nouvelle tâche'),
-      )),
-  });
+  await renderBoard(main, { project, header: projectHeader(project, 'tasks') });
+}
+
+// Onglet Projets : le Gantt d'un seul projet.
+async function renderProjectGantt(id) {
+  const project = await store.getProject(id);
+  if (!project) { location.replace('#/projects'); return; }
+  await renderGantt(main, { project, header: projectHeader(project, 'gantt') });
+}
+
+// En-tête commun aux vues Tâches et Gantt d'un projet.
+function projectHeader(project, current) {
+  return (onNew) => h('header', { class: 'page-header project-tasks-head' },
+    h('div', { class: 'page-title' },
+      projectTile(project),
+      h('div', {}, h('h1', {}, project.name)),
+    ),
+    h('div', { class: 'header-actions' },
+      projectViews(project, current),
+      h('a', { class: 'icon-btn', href: `#/calendar/${project.id}`, 'aria-label': 'Planifier les tâches du projet', title: 'Planifier les tâches du projet' }, icon('today')),
+      h('button', { class: 'btn btn-primary wide-only', onclick: onNew }, icon('plus'), 'Nouvelle tâche'),
+    ));
 }
 
 /* ---------- Calendrier ---------- */
@@ -1211,9 +1229,10 @@ async function paintLate() {
 let redrawTimer = null;
 function redrawTasks() {
   clearTimeout(redrawTimer);
-  if ((view?.startsWith('tasks:') && isEntering()) || (view?.startsWith('calendar') && isDraggingSession())) { redrawTimer = setTimeout(redrawTasks, 300); return; }
+  if ((view?.startsWith('tasks:') && isEntering()) || (view?.startsWith('calendar') && isDraggingSession()) || (view?.startsWith('gantt:') && isDraggingBar())) { redrawTimer = setTimeout(redrawTasks, 300); return; }
   if (view === 'tasks:') renderTasks();
   else if (view?.startsWith('tasks:')) renderProjectTasks(parseHash().projectId);
+  else if (view?.startsWith('gantt:')) renderProjectGantt(parseHash().projectId);
   else if (view?.startsWith('calendar')) renderCalendarView(parseHash().id);
 }
 sync.syncBus.addEventListener('pulled', redrawTasks);
