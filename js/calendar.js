@@ -30,10 +30,12 @@ export function durationLabel(min) {
 }
 
 const total = (sessions) => sessions.reduce((n, s) => n + s.minutes, 0);
-const timeRange = (s) => `${s.start} – ${toHM(toMin(s.start) + s.minutes)}`;
+// L'horaire est facultatif : sans lui, start vaut '' et minutes est la durée prévue, ou 0.
+const timeRange = (s) => (s.start ? `${s.start} – ${toHM(toMin(s.start) + s.minutes)}` : '');
+const planned = (sessions) => (total(sessions) ? durationLabel(total(sessions)) : `${sessions.length} session${sessions.length > 1 ? 's' : ''}`);
 const isPast = (s) => {
   const end = parseISO(s.date);
-  end.setMinutes(toMin(s.start) + s.minutes);
+  end.setMinutes(s.start ? toMin(s.start) + s.minutes : DAY_MIN); // sans horaire : passée une fois le jour fini
   return end < new Date();
 };
 const mondayOf = (iso) => addDays(iso, -((parseISO(iso).getDay() + 6) % 7));
@@ -43,7 +45,7 @@ const shiftMonth = (iso, n) => { const d = parseISO(iso); return store.todayISO(
 // Heure proposée : à la suite de la dernière session du jour ; sinon la prochaine
 // demi-heure aujourd'hui, ou 9 h un autre jour.
 function suggestStart(date, sessions) {
-  const ends = sessions.filter((s) => s.date === date).map((s) => toMin(s.start) + s.minutes);
+  const ends = sessions.filter((s) => s.date === date && s.start).map((s) => toMin(s.start) + s.minutes);
   const now = new Date();
   const soon = date === store.todayISO() ? Math.ceil((now.getHours() * 60 + now.getMinutes()) / 30) * 30 : ends.length ? 0 : 540;
   return toHM(Math.min(Math.max(soon, ...ends), DAY_MIN - 30));
@@ -102,27 +104,40 @@ export async function sessionSheet(session = null, defaults = {}) {
   const known = new Set(tasks.map((t) => t.id));
   const isNew = !session;
   const day = defaults.date || store.todayISO();
-  const s = session || { title: '', minutes: 60, taskIds: [], date: day, start: suggestStart(day, all), ...defaults };
+  const s = session || { title: '', minutes: 0, taskIds: [], date: day, start: '', ...defaults };
   const chosen = new Set(s.taskIds.filter((id) => known.has(id)));
 
   return new Promise((resolve) => {
     const title = h('input', { class: 'field', placeholder: 'Nom (facultatif)', 'aria-label': 'Nom de la session', value: s.title || '' });
     const date = h('input', { class: 'field', type: 'date', value: s.date, required: true });
-    const start = h('input', { type: 'time', value: s.start, required: true, 'aria-label': 'Début' });
-    const end = h('input', { type: 'time', value: toHM(toMin(s.start) + s.minutes), required: true, 'aria-label': 'Fin' });
+    const start = h('input', { type: 'time', value: s.start, 'aria-label': 'Début' });
+    const end = h('input', { type: 'time', 'aria-label': 'Fin' });
+    let timed = !!s.start;
     let minutes = s.minutes;
-    const length = h('select', { 'aria-label': 'Durée', onchange: () => { minutes = +length.value; paintTimes(true); } });
-    function paintTimes(moveEnd = false) {
-      if (moveEnd && start.value) end.value = toHM(toMin(start.value) + minutes);
-      // Une durée hors de la liste (1 h 15…) y est ajoutée, pour rester lisible.
-      const all = [...new Set([...DURATIONS, minutes])].sort((a, b) => a - b);
-      length.replaceChildren(...all.map((m) => h('option', { value: m, selected: m === minutes }, m ? durationLabel(m) : 'Durée')));
+    const length = h('select', { 'aria-label': 'Durée', onchange: () => { minutes = +length.value; paintTimes(); } });
+    const addTime = h('button', { class: 'time-add', type: 'button', onclick: () => {
+      timed = true;
+      minutes ||= 60;
+      start.value = suggestStart(date.value || day, all.filter((x) => x.id !== s.id));
+      paintTimes();
+      start.focus();
+    } }, 'Ajouter un horaire');
+    const dropTime = h('button', { class: 'cal-fold-all', type: 'button', onclick: () => { timed = false; paintTimes(); addTime.focus(); } }, 'Retirer l’horaire');
+    const range = h('span', { class: 'time-range' }, start, h('span', { class: 'muted', 'aria-hidden': 'true' }, '→'), end);
+    function paintTimes() {
+      range.hidden = !timed;
+      dropTime.hidden = !timed;
+      addTime.hidden = timed;
+      if (timed) end.value = toHM(toMin(start.value) + minutes);
+      // Une durée hors de la liste (1 h 15…) y est ajoutée, pour rester lisible. Sans horaire, elle est facultative.
+      const choices = [...new Set([...(timed ? [] : [0]), ...DURATIONS, minutes])].sort((a, b) => a - b);
+      length.replaceChildren(...choices.map((m) => h('option', { value: m, selected: m === minutes }, m ? durationLabel(m) : 'Durée')));
     }
     // Changer le début garde la durée ; changer la fin change la durée (après minuit : le lendemain).
-    start.addEventListener('change', () => paintTimes(true));
+    // Effacer le début (bouton du téléphone) retire l'horaire.
+    start.addEventListener('change', () => { if (!start.value) timed = false; paintTimes(); });
     end.addEventListener('change', () => {
-      if (!start.value || !end.value) return;
-      minutes = (toMin(end.value) - toMin(start.value) + DAY_MIN) % DAY_MIN;
+      if (end.value) minutes = (toMin(end.value) - toMin(start.value) + DAY_MIN) % DAY_MIN;
       paintTimes();
     });
 
@@ -176,7 +191,7 @@ export async function sessionSheet(session = null, defaults = {}) {
     const submit = async (e) => {
       e.preventDefault();
       if (busy) return;
-      if (!minutes || minutes > MAX_MIN) {
+      if (timed && (!minutes || minutes > MAX_MIN)) {
         err.textContent = minutes ? 'Une session dure 12 heures au plus : vérifie l’heure de fin.' : 'La fin doit être après le début.';
         err.hidden = false;
         return;
@@ -184,7 +199,7 @@ export async function sessionSheet(session = null, defaults = {}) {
       busy = true;
       // Une tâche introuvable ici (pas encore synchronisée) reste affectée.
       const taskIds = [...s.taskIds.filter((id) => !known.has(id) || chosen.has(id)), ...[...chosen].filter((id) => !s.taskIds.includes(id))];
-      const fields = { title: title.value.trim(), date: date.value, start: start.value, minutes, taskIds };
+      const fields = { title: title.value.trim(), date: date.value, start: timed ? start.value : '', minutes, taskIds };
       close(await (isNew ? store.createSession(fields) : store.updateSession(session.id, fields)));
     };
     const remove = async () => {
@@ -198,8 +213,9 @@ export async function sessionSheet(session = null, defaults = {}) {
         h('h2', {}, isNew ? 'Nouvelle session de travail' : 'Session de travail'),
         title,
         h('label', { class: 'stack-tight' }, h('span', { class: 'section-label' }, 'Jour'), date),
-        h('div', { class: 'stack-tight' }, h('span', { class: 'section-label' }, 'Horaire'),
-          h('div', { class: 'field time-line' }, icon('clock'), start, h('span', { class: 'muted', 'aria-hidden': 'true' }, '→'), end, length)),
+        h('div', { class: 'stack-tight' },
+          h('div', { class: 'cal-pick-top' }, h('span', { class: 'section-label' }, 'Horaire (facultatif)'), dropTime),
+          h('div', { class: 'field time-line' }, icon('clock'), addTime, range, length)),
         h('div', { class: 'cal-pick-top' }, countText, foldAllSlot),
         list,
         err,
@@ -279,7 +295,7 @@ export async function renderCalendar(container, { filter, onFilter, header }) {
     const iso = addDays(gridStart, i);
     const list = byDay.get(iso) || [];
     const due = dues.get(iso) || [];
-    const label = [longDate(parseISO(iso)), list.length ? `${durationLabel(total(list))} de travail prévues` : '', due.length ? `${due.length} échéance${due.length > 1 ? 's' : ''}${iso < today ? ' en retard' : ''}` : ''].filter(Boolean).join(', ');
+    const label = [longDate(parseISO(iso)), list.length ? `${planned(list)}${total(list) ? ' de travail prévues' : ''}` : '', due.length ? `${due.length} échéance${due.length > 1 ? 's' : ''}${iso < today ? ' en retard' : ''}` : ''].filter(Boolean).join(', ');
     const cell = h('button', {
       class: ['cal-cell', iso.slice(0, 7) !== month.slice(0, 7) && 'out', iso === today && 'today', iso === selected && 'selected', mondayOf(iso) === weekStart && 'in-week'].filter(Boolean).join(' '),
       type: 'button', title: label, 'aria-label': label, 'aria-pressed': String(iso === selected), onclick: () => pick(iso),
@@ -309,12 +325,12 @@ export async function renderCalendar(container, { filter, onFilter, header }) {
     const list = tasksOf(s);
     const open = async () => { const r = await sessionSheet(s); if (r) { if (r !== s) show(r.date); refresh(); } };
     const card = h('div', {
-      class: `cal-session ${isPast(s) ? 'past' : ''}`, dataset: { id: s.id }, draggable: 'true', tabindex: '0', role: 'button', 'aria-label': `Ouvrir la session de ${s.start}`,
+      class: `cal-session ${isPast(s) ? 'past' : ''}`, dataset: { id: s.id }, draggable: 'true', tabindex: '0', role: 'button', 'aria-label': `Ouvrir la session${s.start ? ` de ${s.start}` : s.title ? ` « ${s.title} »` : ''}`,
       onclick: open, onkeydown: (e) => { if (isOpenKey(e, card)) { e.preventDefault(); open(); } },
     },
     h('div', { class: 'cal-session-head' },
-      h('strong', {}, timeRange(s)), h('span', { class: 'muted small' }, durationLabel(s.minutes)),
-      s.title ? h('span', { class: 'cal-session-title' }, s.title) : null,
+      h('strong', {}, timeRange(s) || s.title || 'Session'), s.minutes ? h('span', { class: 'muted small' }, durationLabel(s.minutes)) : null,
+      s.start && s.title ? h('span', { class: 'cal-session-title' }, s.title) : null,
       h('span', { class: 'cal-edit' }, icon('edit'))),
     ...list.map((t) => {
       const done = t.status === 'done';
@@ -336,11 +352,11 @@ export async function renderCalendar(container, { filter, onFilter, header }) {
   const pastDays = weekStart === mondayOf(today) ? days.filter((d) => d < today) : [];
   const pastLine = () => {
     const name = (iso) => `${WEEKDAY_NAMES[(parseISO(iso).getDay() + 6) % 7]} ${parseISO(iso).getDate()}`;
-    const worked = total(pastDays.flatMap((d) => byDay.get(d) || []));
+    const worked = pastDays.flatMap((d) => byDay.get(d) || []);
     const missed = pastDays.reduce((n, d) => n + (dues.get(d)?.length || 0), 0);
     const text = [
       pastDays.length > 1 ? `${name(pastDays[0])} à ${name(pastDays.at(-1)).toLowerCase()}` : name(pastDays[0]),
-      worked ? `${durationLabel(worked)} de sessions` : '',
+      worked.length ? `${planned(worked)}${total(worked) ? ' de sessions' : ''}` : '',
       missed ? `${missed} échéance${missed > 1 ? 's dépassées' : ' dépassée'}` : '',
     ].filter(Boolean).join(' · ');
     return h('button', { class: `cal-past ${pastOpen ? '' : 'closed'}`, type: 'button', 'aria-expanded': String(pastOpen), onclick: async () => {
@@ -359,7 +375,7 @@ export async function renderCalendar(container, { filter, onFilter, header }) {
     const el = h('section', { class: `cal-day ${iso === selected ? 'selected' : ''} ${iso < today ? 'past-day' : ''} ${folded ? 'folded' : ''}`, dataset: { day: iso } },
       h('div', { class: 'cal-day-head' },
         h('h3', { class: iso === today ? 'is-today' : '' }, longDate(parseISO(iso))),
-        list.length ? h('span', { class: 'muted small' }, durationLabel(total(list))) : null,
+        total(list) ? h('span', { class: 'muted small' }, durationLabel(total(list))) : null,
         h('button', { class: 'icon-btn', type: 'button', title: 'Nouvelle session ce jour', 'aria-label': `Nouvelle session, ${longDate(parseISO(iso))}`, onclick: () => newSession({ date: iso }) }, icon('plus'))),
       due.length ? h('div', { class: 'cal-dues' }, ...due.map((t) => h('button', {
         class: `chip date-chip ${st}`, type: 'button', title: 'Échéance : ouvrir', onclick: async () => { if (await taskSheet(t)) refresh(); },
@@ -374,18 +390,18 @@ export async function renderCalendar(container, { filter, onFilter, header }) {
     h('div', { class: 'cal-week-head' },
       h('div', { class: 'cal-week-title' },
         h('h2', {}, weekStart === mondayOf(today) ? 'Cette semaine' : `Semaine du ${parseISO(weekStart).getDate()} ${MONTHS[parseISO(weekStart).getMonth()].toLowerCase()}`),
-        h('span', { class: 'muted cal-total' }, weekSessions.length ? `${durationLabel(total(weekSessions))} prévues` : 'Rien de prévu')),
+        h('span', { class: 'muted cal-total' }, weekSessions.length ? `${planned(weekSessions)} ${weekSessions.length > 1 || total(weekSessions) ? 'prévues' : 'prévue'}` : 'Rien de prévu')),
       navBtn('Semaine précédente', '', () => pick(addDays(selected, -7))),
       navBtn('Semaine suivante', 'next', () => pick(addDays(selected, 7)))),
     pastDays.length ? pastLine() : null,
     ...days.map(dayEl));
 
   /* Tâches sans session à venir */
-  const planned = new Set(sessions.filter((s) => !isPast(s)).flatMap((s) => s.taskIds));
+  const inSession = new Set(sessions.filter((s) => !isPast(s)).flatMap((s) => s.taskIds));
   const closedIds = new Set(projectList.filter(store.isClosed).map((p) => p.id));
   const place = new Map(store.workProjects(projectList).map((p, i) => [p.id, i]));
   const at = (t) => place.get(t.projectId) ?? 1e9;
-  const waiting = allTasks.filter((t) => !t.milestone && t.status !== 'done' && !planned.has(t.id)
+  const waiting = allTasks.filter((t) => !t.milestone && t.status !== 'done' && !inSession.has(t.id)
     && (!closedIds.has(t.projectId) || t.projectId === filter)
     && (filter === undefined || (t.projectId || null) === filter))
     .sort((a, b) => (at(a) === at(b) ? 0 : at(a) - at(b)) || byDue(a, b));
@@ -433,7 +449,7 @@ async function assign(taskId, sessionId) {
   if (!s) return;
   if (s.taskIds.includes(taskId)) { toast('Cette tâche est déjà dans la session.'); return; }
   await store.updateSession(sessionId, { taskIds: [...s.taskIds, taskId] });
-  toast(`Tâche affectée : ${dayLabel(s.date).toLowerCase()} à ${s.start}`);
+  toast(`Tâche affectée : ${dayLabel(s.date).toLowerCase()}${s.start ? ` à ${s.start}` : ''}`);
   refresh();
 }
 
@@ -446,7 +462,7 @@ async function planTask(task, sessions) {
     title: 'Dans quelle session ?',
     message: task.title,
     options: [{ key: 'new', label: 'Nouvelle session…', icon: 'plus' },
-      ...next.map((s) => ({ key: s.id, label: `${dayLabel(s.date)}, ${timeRange(s)}`, hint: s.title || `${s.taskIds.length} tâche${s.taskIds.length > 1 ? 's' : ''}`, icon: 'today' }))],
+      ...next.map((s) => ({ key: s.id, label: [dayLabel(s.date), timeRange(s) || (s.minutes ? durationLabel(s.minutes) : '')].filter(Boolean).join(', '), hint: s.title || `${s.taskIds.length} tâche${s.taskIds.length > 1 ? 's' : ''}`, icon: 'today' }))],
   });
   if (key === 'new') await newSession(defaults);
   else if (key) await assign(task.id, key);
