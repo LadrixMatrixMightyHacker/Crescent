@@ -281,7 +281,7 @@ export async function renderCalendar(container, { filter, onFilter, header }) {
   /* Petit mois */
   const pick = (iso) => { show(iso); refresh(); };
   const gridStart = mondayOf(month);
-  const weeks = Math.ceil((((parseISO(month).getDay() + 6) % 7) + new Date(+month.slice(0, 4), +month.slice(5, 7), 0).getDate()) / 7);
+  const weeks = 6; // toujours six lignes : changer de mois ne déplace rien en dessous
   const weekStart = mondayOf(selected);
   const cells = Array.from({ length: weeks * 7 }, (_, i) => {
     const iso = addDays(gridStart, i);
@@ -380,8 +380,9 @@ export async function renderCalendar(container, { filter, onFilter, header }) {
   const weekSessions = days.flatMap((d) => byDay.get(d) || []);
   const weekEl = h('section', { class: 'cal-week' },
     h('div', { class: 'cal-week-head' },
-      h('h2', {}, weekStart === mondayOf(today) ? 'Cette semaine' : `Semaine du ${parseISO(weekStart).getDate()} ${MONTHS[parseISO(weekStart).getMonth()].toLowerCase()}`),
-      h('span', { class: 'muted cal-total' }, weekSessions.length ? `${durationLabel(total(weekSessions))} prévues` : 'Rien de prévu'),
+      h('div', { class: 'cal-week-title' },
+        h('h2', {}, weekStart === mondayOf(today) ? 'Cette semaine' : `Semaine du ${parseISO(weekStart).getDate()} ${MONTHS[parseISO(weekStart).getMonth()].toLowerCase()}`),
+        h('span', { class: 'muted cal-total' }, weekSessions.length ? `${durationLabel(total(weekSessions))} prévues` : 'Rien de prévu')),
       navBtn('Semaine précédente', '', () => pick(addDays(selected, -7))),
       navBtn('Semaine suivante', 'next', () => pick(addDays(selected, 7)))),
     pastDays.length ? pastLine() : null,
