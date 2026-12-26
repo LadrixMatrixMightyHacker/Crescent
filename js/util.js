@@ -11,7 +11,7 @@ export function h(tag, attrs = {}, ...children) {
     else if (v === true) el.setAttribute(k, '');
     else el.setAttribute(k, v);
   }
-  for (const c of children.flat()) {
+  for (const c of children.flat(2)) {
     if (c == null || c === false) continue;
     el.append(c instanceof Node ? c : document.createTextNode(String(c)));
   }
@@ -184,6 +184,76 @@ export function toast(message, { action, onAction, duration = 3500 } = {}) {
   return el;
 }
 
+// Ouvre une fenêtre : la page derrière devient inactive, Échap ferme, et le focus revient
+// d'où il venait. `close` est la fermeture « Annuler » de la fenêtre.
+const dialogs = [];
+function paintInert() {
+  const top = dialogs[dialogs.length - 1];
+  const app = document.querySelector('.app');
+  if (app) app.inert = dialogs.length > 0;
+  for (const d of dialogs) d.overlay.inert = d !== top;
+}
+
+export function openDialog(overlay, close) {
+  const opener = document.activeElement;
+  const openerId = opener?.closest?.('[data-id]')?.dataset.id;
+  const me = { overlay, close, filled: false };
+  const mark = () => { me.filled = true; };
+  overlay.addEventListener('input', (e) => { if (e.target.type !== 'search') mark(); });
+  overlay.addEventListener('click', (e) => {
+    if (e.target.closest('.segmented button, .state-choices button, .swatch, .icon-choice, .quick-chip, .pick-row')) mark();
+  });
+  const title = overlay.querySelector('h2');
+  if (title) {
+    title.id = `dlg-${++dialogCount}`;
+    title.tabIndex = -1;
+    overlay.querySelector('[role=dialog]')?.setAttribute('aria-labelledby', title.id);
+  }
+  const drop = overlay.remove.bind(overlay);
+  overlay.remove = () => {
+    drop();
+    const i = dialogs.indexOf(me);
+    if (i < 0) return;
+    dialogs.splice(i, 1);
+    paintInert();
+    // Pas de retour dans un champ de texte : sur téléphone, le clavier se rouvrirait.
+    const typing = (el) => el?.matches?.('input, textarea, [contenteditable="true"]');
+    if (opener?.isConnected && opener !== document.body && !typing(opener)) opener.focus({ preventScroll: true });
+    // L'écran est souvent redessiné juste après : on retrouve alors la même carte.
+    if (openerId && !typing(opener)) {
+      setTimeout(() => {
+        if (dialogs.length || document.activeElement !== document.body) return;
+        const el = document.querySelector(`.app [data-id="${CSS.escape(openerId)}"]`);
+        (el?.matches('a, button, [tabindex]') ? el : el?.querySelector('a, button'))?.focus({ preventScroll: true });
+      }, 250);
+    }
+  };
+  document.body.append(overlay);
+  dialogs.push(me);
+  paintInert();
+  title?.focus({ preventScroll: true });
+}
+let dialogCount = 0;
+export const isDialogOpen = () => dialogs.length > 0;
+
+document.addEventListener('keydown', async (e) => {
+  const top = dialogs[dialogs.length - 1];
+  if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || !top) return;
+  if (e.target.type === 'search' && e.target.value) return; // Échap vide d'abord la recherche
+  e.preventDefault();
+  if (top.filled && !(await confirmSheet({ title: 'Abandonner les modifications ?', confirm: 'Abandonner', danger: true }))) return;
+  top.close();
+});
+
+// Rend un bouton actif ou non, à l'écran comme pour un lecteur d'écran.
+export function setPressed(btn, on) {
+  btn.classList.toggle('active', on);
+  btn.setAttribute('aria-pressed', String(on));
+}
+
+// Une carte se comporte comme un bouton : Entrée et Espace l'ouvrent.
+export const isOpenKey = (e, card) => e.target === card && (e.key === 'Enter' || e.key === ' ');
+
 // Fenêtre de saisie : un toucher à côté la ferme, sauf si on a déjà rempli
 // quelque chose (sur téléphone, ce toucher sert souvent à fermer le calendrier).
 export function closeOutside(overlay, close) {
@@ -210,7 +280,7 @@ export function confirmSheet({ title, message, confirm = 'Confirmer', danger = f
         ),
       ),
     );
-    document.body.append(overlay);
+    openDialog(overlay, () => close(false));
     overlay.querySelector('.btn-danger, .btn-primary').focus();
   });
 }
@@ -274,7 +344,7 @@ export function choiceSheet({ title, message, options }) {
         h('div', { class: 'sheet-actions' }, h('button', { class: 'btn', onclick: () => close(null) }, 'Annuler')),
       ),
     );
-    document.body.append(overlay);
+    openDialog(overlay, () => close(null));
   });
 }
 
@@ -334,7 +404,7 @@ export function passwordSheet({ title, message, create = false, confirm = 'Valid
         ),
       ),
     );
-    document.body.append(overlay);
+    openDialog(overlay, () => close(null));
     pw.focus();
   });
 }

@@ -1,5 +1,5 @@
 // Crescent : structure de l'application, navigation et écrans.
-import { h, icon, longDate, shortDate, formatSize, debounce, toast, choiceSheet, confirmSheet, passwordSheet, openMenu, medal } from './util.js';
+import { h, icon, longDate, shortDate, formatSize, debounce, toast, choiceSheet, confirmSheet, passwordSheet, openMenu, medal, closeOutside, openDialog, isDialogOpen, setPressed } from './util.js';
 import { exportNotes, exportEverything, FORMATS, restoreBackup, lastBackup } from './export.js';
 import * as store from './store.js';
 import * as lock from './lock.js';
@@ -7,10 +7,10 @@ import { createEditor } from './editor.js';
 import { PROJECT_ICONS, projectIconSVG } from './projicons.js';
 import * as sync from './sync.js';
 import * as archive from './archive.js';
-import { renderBoard, renderAllTasks, taskSheet, progressBar, isEntering } from './tasks.js';
+import { renderBoard, renderAllTasks, taskSheet, progressBar, isEntering, dueState, dayLabel } from './tasks.js';
 import { renderCalendar, newSession, isDraggingSession } from './calendar.js';
 
-export const APP_VERSION = '1.5.2';
+export const APP_VERSION = '1.6.0';
 
 const NAV = [
   { name: 'notes', label: 'Notes', icon: 'notes' },
@@ -22,10 +22,10 @@ const NAV = [
 /* ---------- Squelette ---------- */
 
 const main = h('main', { class: 'main', id: 'main' });
-const notesCount = h('span', { class: 'count' });
-const projectsCount = h('span', { class: 'count' });
+const lateCount = h('span', { class: 'late-count' }); // seul chiffre de la barre : ce qui est en retard
 const sidebarProjects = h('div', { class: 'side-projects' });
 const syncLine = h('div', { class: 'sync-line' });
+const syncAlert = h('a', { class: 'sync-alert', href: '#/settings', hidden: true }); // téléphone, en haut des Notes
 const archiveLine = h('a', { href: '#/settings', class: 'sync-line' });
 const offlinePill = h('div', { class: 'offline-pill', hidden: navigator.onLine }, 'Hors connexion · tout reste enregistré ici');
 
@@ -38,9 +38,7 @@ const sidebar = h('aside', { class: 'sidebar' },
   h('div', { class: 'brand' }, icon('logo', 'brand-icon'), h('span', {}, 'crescent')),
   h('nav', { class: 'nav' },
     ...NAV.map((item) => navLink(item,
-      item.name === 'notes' ? notesCount
-        : item.name === 'projects' ? projectsCount
-          : null)),
+      item.name === 'tasks' ? lateCount : null)),
   ),
   h('div', { class: 'sidebar-section' },
     h('div', { class: 'section-label' }, 'Projets prioritaires'),
@@ -58,7 +56,15 @@ const tabbar = h('nav', { class: 'tabbar' },
     icon(item.icon), h('span', {}, item.label))),
 );
 
-const fab = h('button', { class: 'fab', 'aria-label': 'Nouveau', onclick: () => (view?.startsWith('calendar') ? newSession() : view?.startsWith('tasks') ? newTaskFromFab() : newNote()) }, icon('plus'));
+// Le bouton + crée ce que montre l'écran : note, projet, tâche ou session.
+const FAB = {
+  notes: { label: 'Nouvelle note', run: () => newNote() },
+  projects: { label: 'Nouveau projet', run: () => createProjectFlow() },
+  tasks: { label: 'Nouvelle tâche', run: () => newTaskFromFab() },
+  calendar: { label: 'Nouvelle session', run: () => newSession() },
+};
+const fabFor = () => FAB[view?.split(':')[0]] || FAB.notes; // dans un projet ouvert (« project:<id> »), une note
+const fab = h('button', { class: 'fab', onclick: () => fabFor().run() }, icon('plus'));
 
 async function newTaskFromFab() {
   const { id: hashId, projectId } = parseHash();
@@ -86,6 +92,12 @@ function parseHash() {
   return { name, id: parts[1] || null };
 }
 
+function markCurrent(link, on) {
+  link.classList.toggle('active', on);
+  if (on) link.setAttribute('aria-current', 'page');
+  else link.removeAttribute('aria-current');
+}
+
 async function closeEditor() {
   if (editor) {
     const e = editor;
@@ -98,8 +110,8 @@ async function route() {
   const r = parseHash();
   const { name, id, projectId } = r;
   if (name === 'tasks' && id) { location.replace(id === 'none' ? '#/tasks' : projectTasksHref(id)); return; } // anciens liens
-  document.querySelectorAll('[data-route]').forEach((a) => a.classList.toggle('active', a.dataset.route === name));
-  document.querySelectorAll('[data-project]').forEach((a) => a.classList.toggle('active', a.dataset.project === projectId));
+  document.querySelectorAll('[data-route]').forEach((a) => markCurrent(a, a.dataset.route === name));
+  document.querySelectorAll('[data-project]').forEach((a) => markCurrent(a, a.dataset.project === projectId));
   document.body.dataset.view = r.tasks ? 'tasks' : name;
   document.body.classList.toggle('editing', !!id && (name === 'notes' || name === 'projects'));
 
@@ -110,6 +122,7 @@ async function route() {
   }
   await closeEditor();
   view = key;
+  fab.setAttribute('aria-label', fabFor().label);
   main.scrollTop = 0;
   if (name === 'notes') return renderNotes(id);
   if (r.tasks) { notesState = null; return renderProjectTasks(projectId); }
@@ -131,7 +144,7 @@ function projectTasksHref(id) {
 }
 
 function noteHref(note) {
-  return note.projectId && notesState?.projectId ? `#/projects/${note.projectId}/${note.id}` : `#/notes/${note.id}`;
+  return note.projectId ? `#/projects/${note.projectId}/${note.id}` : `#/notes/${note.id}`;
 }
 
 async function newNote(fields = {}) {
@@ -153,8 +166,8 @@ function pageHeader(titleText, sub, actions = []) {
   );
 }
 
-function searchBox(onInput, value = '') {
-  const input = h('input', { type: 'search', class: 'search-input', placeholder: 'Rechercher…', 'aria-label': 'Rechercher', value });
+function searchBox(onInput, value = '', label = 'Rechercher', hint = label) {
+  const input = h('input', { type: 'search', class: 'search-input', placeholder: `${hint}…`, 'aria-label': label, value });
   input.addEventListener('input', () => onInput(input.value));
   return h('label', { class: 'search' }, icon('search'), input, h('kbd', { class: 'kbd' }, isMac() ? '⌘K' : 'Ctrl K'));
 }
@@ -171,6 +184,12 @@ export function projectTile(project, cls = '', place = 0) {
   return tile;
 }
 
+// Notes et Tâches d'un même projet : deux vues, un seul interrupteur.
+function projectViews(project, current) {
+  const link = (key, label, href) => h('a', { href, class: key === current ? 'active' : '', 'aria-current': key === current ? 'page' : null }, label);
+  return h('nav', { class: 'segmented view-switch', 'aria-label': 'Vues du projet' },
+    link('notes', 'Notes', `#/projects/${project.id}`), link('tasks', 'Tâches', projectTasksHref(project.id)));
+}
 
 function stateChip(project, onclick) {
   const st = store.projectState(project);
@@ -231,9 +250,7 @@ function priorityStar(project) {
     class: `icon-btn prio-star${on ? ' on' : ''}`, type: 'button', 'aria-pressed': String(on),
     title: on ? 'Prioritaire : toucher pour retirer' : 'Non prioritaire : toucher pour rendre prioritaire',
     'aria-label': `Projet prioritaire : ${project.name}`,
-    onclick: async (e) => {
-      e.preventDefault(); // la carte est un lien
-      e.stopPropagation();
+    onclick: async () => {
       await togglePriority(project);
       await renderProjects();
     },
@@ -280,7 +297,7 @@ async function renderNoteSpace({ id, project = null }) {
   const list = h('div', { class: 'note-list' });
   const countEl = project ? h('span', { class: 'muted' }) : null; // seulement dans un projet ouvert
   const editorPane = h('section', { class: 'notes-editor-pane' });
-  const search = searchBox((q) => { notesState.query = q; refreshList(); }, query);
+  const search = searchBox((q) => { notesState.query = q; refreshList(); }, query, ...(project ? ['Rechercher dans ce projet', 'Dans ce projet'] : ['Rechercher dans toutes les notes']));
   const selCount = h('span', { class: 'sel-count' });
   const selectBar = h('div', { class: 'select-bar', hidden: true },
     h('button', { class: 'btn', onclick: () => setSelecting(false) }, 'Annuler'),
@@ -297,11 +314,9 @@ async function renderNoteSpace({ id, project = null }) {
         h('div', { class: 'project-title' }, h('h1', { title: project.name }, project.name), h('div', { class: 'sub project-sub' }, stateChip(project, () => chooseState(project)), priorityChip(project), countEl)),
       ),
       h('div', { class: 'list-actions project-actions' },
-        h('a', { class: 'icon-btn', href: projectTasksHref(project.id), 'aria-label': 'Tâches du projet', title: 'Tâches du projet' }, icon('tasks')),
+        projectViews(project, 'notes'),
         h('a', { class: 'icon-btn', href: `#/calendar/${project.id}`, 'aria-label': 'Planifier les tâches du projet', title: 'Planifier les tâches du projet' }, icon('today')),
-        h('button', { class: 'icon-btn', 'aria-label': 'Modifier le projet', title: 'Nom, couleur et icône', onclick: () => editProject(project) }, icon('edit')),
         h('button', { class: 'icon-btn', 'aria-label': 'Plus d’actions sur le projet', title: 'Plus d’actions', onclick: (e) => projectMenu(e.currentTarget, project) }, icon('more')),
-        h('button', { class: 'icon-btn', 'aria-label': 'Sélectionner des notes', title: 'Sélectionner (exporter ou supprimer)', onclick: () => setSelecting(true) }, icon('select')),
         h('button', { class: 'icon-btn', 'aria-label': 'Nouvelle note dans ce projet', title: 'Nouvelle note dans ce projet', onclick: () => newNote({ projectId: project.id }) }, icon('plus')),
       ),
     );
@@ -321,6 +336,7 @@ async function renderNoteSpace({ id, project = null }) {
 
   const view_ = h('div', { class: `notes-view ${project ? 'in-project' : ''}` },
     h('section', { class: 'notes-list-pane' }, head,
+      project ? null : syncAlert,
       project
         ? h('div', { class: 'search-row' }, h('a', { class: 'icon-btn back-projects', href: '#/projects', 'aria-label': 'Tous les projets', title: 'Tous les projets' }, icon('back')), search)
         : search,
@@ -352,9 +368,15 @@ function matches(note, q) {
 async function refreshList() {
   if (!notesState) return;
   const st = notesState;
-  const all = await store.listNotes({ projectId: st.projectId || undefined });
-  if (st !== notesState) return; // on a changé de page entre-temps
-  const notes = all.filter((n) => matches(n, notesState.query));
+  const q = st.query.trim();
+  // Une recherche depuis Notes regarde partout, y compris dans les projets.
+  const everywhere = !st.projectId && !!q;
+  const all = await store.listNotes(everywhere ? { all: true } : { projectId: st.projectId || undefined });
+  const projects = everywhere ? new Map((await store.listProjects()).map((p) => [p.id, p])) : new Map();
+  if (st !== notesState || q !== st.query.trim()) return; // on a changé de page ou de recherche entre-temps
+  const found = all.filter((n) => matches(n, q));
+  const inProject = found.filter((n) => projects.has(n.projectId));
+  const notes = [...found.filter((n) => !projects.has(n.projectId)), ...inProject];
   notesState.visible = notes;
   const alive = new Set(all.map((n) => n.id));
   for (const nid of notesState.selected) if (!alive.has(nid)) notesState.selected.delete(nid);
@@ -367,6 +389,15 @@ async function refreshList() {
     ? 'Aucune note dans ce projet. Appuie sur + pour en écrire une.'
     : 'Aucune note. Appuie sur + pour commencer.';
   let rows = notes.map((n) => noteRow(n, n.id === activeId));
+  if (inProject.length) {
+    const label = (text, count) => h('h2', { class: 'cat-head search-head' }, text, h('span', { class: 'count' }, String(count)));
+    const own = notes.length - inProject.length;
+    rows = [
+      ...(own ? [label('Notes', own), ...rows.slice(0, own)] : []),
+      label('Dans tes projets', inProject.length),
+      ...inProject.map((n) => noteRow(n, false, projects.get(n.projectId))),
+    ];
+  }
   const cats = notesState.project?.categories || [];
   if (cats.length && notes.length) {
     // Notes rangées par catégorie : la note principale en tête, puis chaque catégorie.
@@ -408,9 +439,14 @@ async function backupReminder() {
   const notes = await store.listNotes({ all: true });
   const saved = await lastBackup();
   if (notes.length < 3 || Date.now() - saved < 30 * 86400000) return null;
-  return h('a', { class: 'backup-reminder', href: '#/settings' }, icon('export'),
+  const save = async () => {
+    await exportEverything();
+    if ((await lastBackup()) > saved) el.remove();
+  };
+  const el = h('button', { class: 'backup-reminder', type: 'button', onclick: save }, icon('export'),
     h('span', {}, saved ? 'Dernière sauvegarde il y a plus d’un mois.' : 'Pas encore de sauvegarde.'),
     h('strong', {}, 'Sauvegarder'));
+  return el;
 }
 
 /* ----- Catégories d'un projet ----- */
@@ -460,7 +496,7 @@ function promptSheet(title, placeholder, value = '') {
   return new Promise((resolve) => {
     const input = h('input', { class: 'field', placeholder, value });
     const close = (v) => { overlay.remove(); resolve(v); };
-    const overlay = h('div', { class: 'overlay', onclick: (e) => { if (e.target === overlay) close(null); } },
+    const overlay = h('div', { class: 'overlay' },
       h('form', { class: 'sheet', role: 'dialog', 'aria-modal': 'true', onsubmit: (e) => { e.preventDefault(); close(input.value.trim() || null); } },
         h('h2', {}, title), input,
         h('div', { class: 'sheet-actions' },
@@ -469,7 +505,8 @@ function promptSheet(title, placeholder, value = '') {
         ),
       ),
     );
-    document.body.append(overlay);
+    closeOutside(overlay, () => close(null));
+    openDialog(overlay, () => close(null));
     input.focus();
     input.select();
   });
@@ -530,11 +567,12 @@ function manageCategories(project) {
       ),
     ),
   );
-  document.body.append(overlay);
+  openDialog(overlay, close);
   paint();
 }
 
-function noteRow(note, active) {
+// project : résultat de recherche venu d'un projet, dont on affiche alors le nom.
+function noteRow(note, active, project = null) {
   const excerpt = store.noteExcerpt(note);
   const s = store.noteStats(note);
   const selected = notesState?.selected.has(note.id);
@@ -555,8 +593,10 @@ function noteRow(note, active) {
       note.role === 'main' ? h('span', { class: 'tag' }, 'principale') : null,
     ),
     h('div', { class: 'note-row-sub' },
-      h('span', { class: 'date' }, shortDate(note.updatedAt)),
-      h('span', { class: 'excerpt' }, excerpt || (s.images ? 'Photo' : s.files ? 'Fichier joint' : 'Pas de texte')),
+      project ? h('span', { class: 'note-project' }, projectTile(project, 'mini'), h('span', {}, project.name))
+        : h('span', { class: 'date' }, shortDate(note.updatedAt)),
+      // Sans titre, la première ligne sert de titre : rien d'autre à montrer n'est pas « Pas de texte ».
+      h('span', { class: 'excerpt' }, excerpt || (s.images ? 'Photo' : s.files ? 'Fichier joint' : note.title.trim() ? 'Pas de texte' : '')),
     ),
     badges.length ? h('div', { class: 'note-row-badges' }, ...badges) : null,
   );
@@ -704,17 +744,15 @@ async function deleteSelected() {
 
 async function renderProjects() {
   const projects = await store.listProjects();
-  const counts = new Map();
-  for (const n of await store.listNotes({ all: true })) if (n.projectId) counts.set(n.projectId, (counts.get(n.projectId) || 0) + 1);
   const allTasks = await store.listTasks();
   if (view !== 'projects') return; // on a changé de page entre-temps
   const folded = readFolds(STATE_FOLD_KEY);
   const place = new Map(projects.map((p, i) => [p.id, i]));
-  const card = (p) => h('a', { class: `card project-card st-${store.projectState(p).key}`, href: `#/projects/${p.id}`, dataset: { id: p.id } },
-    promoteTile(p, place.get(p.id)),
+  const card = (p) => h('div', { class: `card project-card st-${store.projectState(p).key}`, dataset: { id: p.id } },
+    promoteTile(p, place.get(p.id), projects),
     h('div', { class: 'project-card-text' },
-      h('h3', {}, p.name),
-      h('p', { class: 'muted small' }, `${counts.get(p.id) || 0} note${(counts.get(p.id) || 0) > 1 ? 's' : ''} · ${shortDate(p.updatedAt)}`),
+      h('h3', {}, h('a', { class: 'card-link', href: `#/projects/${p.id}` }, p.name)),
+      dueLine(p, allTasks.filter((t) => t.projectId === p.id)),
       projectProgress(p, allTasks.filter((t) => t.projectId === p.id)),
     ),
     priorityStar(p),
@@ -734,7 +772,8 @@ async function renderProjects() {
   };
   main.replaceChildren(h('div', { class: 'page' },
     pageHeader('Projets', '', [
-      h('button', { class: 'btn btn-primary', onclick: createProjectFlow }, icon('plus'), h('span', { class: 'wide-inline' }, 'Nouveau projet')),
+      h('a', { class: 'icon-btn narrow-only', href: '#/settings', 'aria-label': 'Réglages' }, icon('gear')),
+      h('button', { class: 'btn btn-primary wide-only', onclick: createProjectFlow }, icon('plus'), 'Nouveau projet'),
     ]),
     projects.length
       ? h('div', { class: 'state-sections' }, ...store.projectsByState(projects).map(section))
@@ -747,21 +786,36 @@ async function renderProjects() {
   ));
 }
 
+// Ligne d'une carte : ce qui presse dans le projet. Rien pour un projet terminé, abandonné ou sans tâche.
+function dueLine(project, tasks) {
+  if (!tasks.length || store.isClosed(project)) return null;
+  const late = tasks.filter((t) => !t.milestone && dueState(t) === 'late').length;
+  if (late) return h('p', { class: 'small late-text' }, `× ${late} en retard`);
+  const today = store.todayISO();
+  const next = tasks.map((t) => (t.milestone ? store.milestoneDates(t, tasks) : { due: t.due, open: t.status !== 'done' }))
+    .filter((d) => d.open && d.due >= today).map((d) => d.due).sort()[0];
+  return h('p', { class: 'muted small' }, next ? `Prochaine échéance : ${dayLabel(next).toLowerCase()}` : 'Aucune échéance');
+}
+
 // Toucher l'icône d'un projet le fait monter d'une place au classement.
-function promoteTile(p, i) {
-  const tile = projectTile(p, 'big promote', i + 1);
-  tile.title = i === 0 ? 'Premier du classement' : 'Toucher pour monter au classement';
-  tile.setAttribute('role', 'button');
-  tile.addEventListener('click', async (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (i === 0) { toast(`« ${p.name} » est déjà premier`); return; }
-    const place = await store.promoteProject(p.id);
-    toast(`« ${p.name} » passe ${place === 0 ? 'premier' : `${place + 1}e`} du classement`);
-    await renderProjects();
-    document.querySelector(`.project-card[data-id="${p.id}"] .ptile`)?.classList.add('bump');
-  });
-  return tile;
+function promoteTile(p, i, projects) {
+  const first = i === 0;
+  return h('button', {
+    class: 'promote', type: 'button', title: first ? 'Premier du classement' : 'Toucher pour monter au classement',
+    'aria-label': first ? `${p.name} : premier du classement` : `Monter ${p.name} au classement (place ${i + 1})`,
+    onclick: async () => {
+      if (first) { toast(`« ${p.name} » est déjà premier`); return; }
+      const before = projects.map((x) => x.id);
+      const place = await store.promoteProject(p.id);
+      toast(`« ${p.name} » passe ${place === 0 ? 'premier' : `${place + 1}e`} du classement`, {
+        duration: 5000, action: 'Annuler', onAction: async () => { await store.setRanking(before); if (view === 'projects') renderProjects(); },
+      });
+      await renderProjects();
+      const btn = document.querySelector(`.project-card[data-id="${p.id}"] .promote`);
+      btn?.focus({ preventScroll: true });
+      btn?.querySelector('.ptile').classList.add('bump');
+    },
+  }, projectTile(p, 'big', i + 1));
 }
 
 // Fenêtre de création / modification : nom, couleur, icône, état, priorité.
@@ -775,24 +829,22 @@ function projectSheet(project = {}) {
       b.style.setProperty('--sc', s.color);
       return b;
     }));
-    const paintStates = () => statesEl.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.key === state));
+    const paintStates = () => statesEl.querySelectorAll('button').forEach((b) => setPressed(b, b.dataset.key === state));
     let priority = store.isPriority(project);
     const prioEl = h('div', { class: 'state-choices' }, ...[true, false].map((on) => h('button', {
       type: 'button', class: `state-chip prio-chip${on ? ' on' : ''}`, dataset: { on: String(on) }, onclick: () => { priority = on; paintPriority(); },
     }, icon('star'), priorityLabel(on))));
     const paintPriority = () => prioEl.querySelectorAll('button').forEach((b) => {
-      const active = b.dataset.on === String(priority);
-      b.classList.toggle('active', active);
-      b.setAttribute('aria-pressed', String(active));
+      setPressed(b, b.dataset.on === String(priority));
     });
     const name = h('input', { class: 'field', placeholder: 'Nom du projet', value: project.name || '' });
     const preview = h('span', { class: 'ptile big' });
     const paint = () => {
       preview.innerHTML = projectIconSVG(iconKey);
       preview.style.setProperty('--pc', store.projectColor({ color }));
-      colorsEl.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.key === color));
+      colorsEl.querySelectorAll('button').forEach((b) => setPressed(b, b.dataset.key === color));
       iconsEl.querySelectorAll('button').forEach((b) => {
-        b.classList.toggle('active', b.dataset.key === iconKey);
+        setPressed(b, b.dataset.key === iconKey);
         b.style.setProperty('--pc', store.projectColor({ color }));
       });
     };
@@ -806,7 +858,7 @@ function projectSheet(project = {}) {
       onclick: () => { iconKey = ic.key; paint(); },
     })));
     const close = (v) => { overlay.remove(); resolve(v); };
-    const overlay = h('div', { class: 'overlay', onclick: (e) => { if (e.target === overlay) close(null); } },
+    const overlay = h('div', { class: 'overlay' },
       h('form', {
         class: 'sheet wide', role: 'dialog', 'aria-modal': 'true',
         onsubmit: (e) => { e.preventDefault(); close({ name: name.value.trim() || 'Nouveau projet', color, icon: iconKey, state, priority }); },
@@ -822,7 +874,8 @@ function projectSheet(project = {}) {
         h('button', { class: 'btn btn-primary', type: 'submit' }, project.id ? 'Enregistrer' : 'Créer'),
       )),
     );
-    document.body.append(overlay);
+    closeOutside(overlay, () => close(null));
+    openDialog(overlay, () => close(null));
     paint();
     paintStates();
     paintPriority();
@@ -912,12 +965,13 @@ function pickNotesSheet(notes, title) {
         h('div', { class: 'sheet-actions' }, h('button', { class: 'btn', onclick: () => close(null) }, 'Annuler'), ok),
       ),
     );
-    document.body.append(overlay);
+    openDialog(overlay, () => close(null));
   });
 }
 
 function projectMenu(anchor, project) {
   openMenu(anchor, [
+    { label: 'Sélectionner des notes', icon: 'select', onClick: () => setSelecting(true) },
     { label: 'Rattacher des notes existantes…', icon: 'attach', onClick: () => attachExisting(project) },
     { label: 'Catégories…', icon: 'projects', onClick: () => manageCategories(project) },
     { label: 'Modifier nom, couleur et icône', icon: 'edit', onClick: () => editProject(project) },
@@ -944,13 +998,11 @@ function projectMenu(anchor, project) {
 
 async function renderSidebarProjects() {
   const projects = await store.listProjects();
-  projectsCount.textContent = projects.length ? String(projects.length) : '';
   const { projectId } = parseHash();
-  // La médaille garde la place au classement général, même si des projets sont masqués ici.
-  const shown = projects.map((p, i) => ({ p, i })).filter(({ p }) => store.isPriority(p));
+  const shown = store.workProjects(projects).filter(store.isPriority);
   sidebarProjects.replaceChildren(...(shown.length
-    ? shown.map(({ p, i }) => h('a', { class: `side-project ${p.id === projectId ? 'active' : ''}`, href: `#/projects/${p.id}`, dataset: { project: p.id } },
-      projectTile(p, 'small', i + 1), h('span', {}, p.name)))
+    ? shown.map((p) => h('a', { class: `side-project ${p.id === projectId ? 'active' : ''}`, 'aria-current': p.id === projectId ? 'page' : null, href: `#/projects/${p.id}`, dataset: { project: p.id } },
+      projectTile(p, 'small'), h('span', {}, p.name)))
     : projects.length ? [h('p', { class: 'muted small' }, 'Aucun projet prioritaire. Touche l’étoile d’un projet dans l’onglet Projets pour l’afficher ici.')]
       : [h('p', { class: 'muted small' }, 'Transforme une note en projet depuis son menu ⋯, ou crée-en un dans Projets.')]));
 }
@@ -981,11 +1033,11 @@ async function renderProjectTasks(id) {
     project,
     header: (onNew) => h('header', { class: 'page-header project-tasks-head' },
       h('div', { class: 'page-title' },
-        h('a', { class: 'icon-btn', href: `#/projects/${project.id}`, 'aria-label': 'Retour aux notes du projet', title: 'Retour aux notes du projet' }, icon('back')),
         projectTile(project),
-        h('div', {}, h('h1', {}, project.name), h('div', { class: 'sub' }, 'Tâches du projet')),
+        h('div', {}, h('h1', {}, project.name)),
       ),
       h('div', { class: 'header-actions' },
+        projectViews(project, 'tasks'),
         h('a', { class: 'icon-btn', href: `#/calendar/${project.id}`, 'aria-label': 'Planifier les tâches du projet', title: 'Planifier les tâches du projet' }, icon('today')),
         h('button', { class: 'btn btn-primary wide-only', onclick: onNew }, icon('plus'), 'Nouvelle tâche'),
       )),
@@ -1065,11 +1117,17 @@ async function renderSettings() {
   main.replaceChildren(h('div', { class: 'page narrow' },
     pageHeader('Réglages', `Version ${APP_VERSION}`),
     syncSection,
-    archiveSection,
     h('section', { class: 'panel settings' },
-      h('h2', {}, 'Installer sur cet appareil'),
-      installBlock,
+      h('h2', {}, 'Sauvegarde'),
+      h('p', { class: 'muted' }, 'Une archive .zip avec tes notes lisibles en Markdown, leurs photos et fichiers, et une copie exacte de tes notes, projets, tâches et sessions de travail. Les notes verrouillées y restent chiffrées. Garde-la sur une clé USB ou un autre disque.'),
+      h('p', { class: backupAge > 30 ? 'warn-text' : 'muted small' }, lastSaved ? `Dernière sauvegarde : ${longDate(new Date(lastSaved)).toLowerCase()}.` : 'Aucune sauvegarde faite depuis cet appareil.'),
+      h('div', { class: 'row' },
+        h('button', { class: 'btn btn-primary', onclick: async () => { await exportEverything(); renderSettings(); } }, icon('export'), 'Tout sauvegarder'),
+        h('button', { class: 'btn', onclick: pickRestore }, icon('download'), 'Restaurer une sauvegarde…'),
+      ),
+      h('p', { class: 'muted small' }, 'La restauration ajoute ce qui manque et reprend les versions plus récentes. Elle n’écrase jamais une note plus récente que celle de la sauvegarde. Pour exporter seulement certaines notes, utilise la sélection dans la liste, le menu ⋯ d’une note ou celui d’un projet.'),
     ),
+    archiveSection,
     h('section', { class: 'panel settings' },
       h('h2', {}, 'Notes verrouillées'),
       lockSet
@@ -1080,7 +1138,8 @@ async function renderSettings() {
       lockSet && lock.isUnlocked() ? h('button', { class: 'btn', onclick: async () => { await closeEditor(); lock.lockNow(); renderSettings(); } }, icon('lock'), 'Verrouiller maintenant') : null,
     ),
     h('section', { class: 'panel settings' },
-      h('h2', {}, 'Stockage sur cet appareil'),
+      h('h2', {}, 'Cet appareil'),
+      installBlock,
       h('p', {}, `${notes.length} note${notes.length > 1 ? 's' : ''} · ${projects.length} projet${projects.length > 1 ? 's' : ''}`,
         estimate?.usage != null ? ` · ${formatSize(estimate.usage)} utilisés` : ''),
       persisted
@@ -1089,16 +1148,6 @@ async function renderSettings() {
           h('p', { class: 'muted' }, 'Le navigateur peut, en cas de manque d’espace, effacer les données des sites. Installer Crescent sur l’écran d’accueil réduit fortement ce risque.'),
           h('button', { class: 'btn', onclick: async () => { await askPersistence(); renderSettings(); } }, 'Protéger mes données'),
         ),
-    ),
-    h('section', { class: 'panel settings' },
-      h('h2', {}, 'Sauvegarde'),
-      h('p', { class: 'muted' }, 'Une archive .zip avec tes notes lisibles en Markdown, leurs photos et fichiers, et une copie exacte de tes notes, projets, tâches et sessions de travail. Les notes verrouillées y restent chiffrées. Garde-la sur une clé USB ou un autre disque.'),
-      h('p', { class: backupAge > 30 ? 'warn-text' : 'muted small' }, lastSaved ? `Dernière sauvegarde : ${longDate(new Date(lastSaved)).toLowerCase()}.` : 'Aucune sauvegarde faite depuis cet appareil.'),
-      h('div', { class: 'row' },
-        h('button', { class: 'btn btn-primary', onclick: async () => { await exportEverything(); renderSettings(); } }, icon('export'), 'Tout sauvegarder'),
-        h('button', { class: 'btn', onclick: pickRestore }, icon('download'), 'Restaurer une sauvegarde…'),
-      ),
-      h('p', { class: 'muted small' }, 'La restauration ajoute ce qui manque et reprend les versions plus récentes. Elle n’écrase jamais une note plus récente que celle de la sauvegarde. Pour exporter seulement certaines notes, utilise la sélection dans la liste, le menu ⋯ d’une note ou celui d’un projet.'),
     ),
   ));
   archive.renderSettingsSection(archiveSection);
@@ -1143,12 +1192,19 @@ function pickRestore() {
 /* ---------- Mises à jour en direct ---------- */
 
 const onDataChange = debounce(async () => {
-  const notes = await store.listNotes();
-  notesCount.textContent = notes.length ? String(notes.length) : '';
+  paintLate();
   renderSidebarProjects();
   if (notesState) refreshList();
   else if (view === 'projects') renderProjects();
 }, 250);
+
+// Tâches en retard, à côté de « Tâches » dans la barre latérale.
+async function paintLate() {
+  const open = new Set(store.workProjects(await store.listProjects()).map((p) => p.id));
+  const n = (await store.listTasks()).filter((t) => !t.milestone && dueState(t) === 'late' && (!t.projectId || open.has(t.projectId))).length;
+  lateCount.replaceChildren(...(n ? [h('span', { 'aria-hidden': 'true' }, `× ${n}`), h('span', { class: 'sr-only' }, `${n} en retard`)] : []));
+  lateCount.title = n ? `${n} tâche${n > 1 ? 's' : ''} en retard` : '';
+}
 
 // Changement venu d'un autre appareil : on redessine aussi le tableau des tâches.
 // Pendant l'ajout d'une tâche, on attend que la saisie soit finie.
@@ -1168,6 +1224,8 @@ function paintSync() {
   const s = sync.status();
   syncLine.replaceChildren(...(s.text ? [icon('sync', s.busy ? 'spin' : ''), h('span', {}, s.text)] : []));
   syncLine.className = `sync-line ${s.level || ''}`;
+  syncAlert.hidden = s.level !== 'error';
+  syncAlert.replaceChildren(h('span', {}, `× ${s.text}`), h('strong', {}, 'Voir'));
 }
 sync.syncBus.addEventListener('status', paintSync);
 
@@ -1194,6 +1252,7 @@ sync.syncBus.addEventListener('pulled', async () => {
 document.addEventListener('keydown', (e) => {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
     e.preventDefault();
+    if (isDialogOpen()) return;
     if (notesState) document.querySelector('.search-input')?.focus();
     else { pendingSearch = ''; location.hash = '#/notes'; }
   }

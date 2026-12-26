@@ -1,11 +1,9 @@
 // Tâches façon Planner : colonnes À faire / En cours / Fait, dates, projets.
-import { h, icon, toast, confirmSheet, closeOutside } from './util.js';
+import { h, icon, toast, confirmSheet, closeOutside, openDialog, setPressed, isOpenKey } from './util.js';
 import * as store from './store.js';
 import { projectIconSVG } from './projicons.js';
 
 const STATUS = store.TASK_STATUSES;
-const NEXT = { todo: 'doing', doing: 'done', done: 'todo' };
-const statusLabel = (key) => STATUS.find((s) => s.key === key)?.label || '';
 
 export function tile(project, cls = 'small') {
   const el = h('span', { class: `ptile ${cls}`, html: projectIconSVG(project.icon) });
@@ -52,13 +50,20 @@ export function dueState(task) {
   return '';
 }
 
+// Signe de la charte devant une date : « × » en retard, « ! » aujourd'hui. Jamais la couleur seule.
+export function dueSign(state) {
+  if (state !== 'late' && state !== 'today') return null;
+  const late = state === 'late';
+  return [h('span', { class: 'due-sign', 'aria-hidden': 'true' }, late ? '×' : '!'), late ? h('span', { class: 'sr-only' }, 'En retard : ') : null];
+}
+
 export function dateChip(task) {
   if (!task.due && !task.start) return null;
   const st = dueState(task);
   const text = task.due
     ? rangeLabel(task.start, task.due)
     : `Début ${dayLabel(task.start).toLowerCase()}`;
-  return h('span', { class: `chip date-chip ${st}` }, icon('today'), text);
+  return h('span', { class: `chip date-chip ${st}` }, dueSign(st) || icon('today'), text);
 }
 
 /* ---------- Carte de tâche ---------- */
@@ -80,22 +85,28 @@ export async function toggleDone(task, onChange) {
   onChange?.();
 }
 
-function taskCard(task, projects, { onChange, showProject = true, draggable = false, statusChip = false } = {}) {
+function taskCard(task, projects, { onChange, showProject = true, draggable = false, statusChip = false, dated = true } = {}) {
   const project = task.projectId ? projects.get(task.projectId) : null;
   const done = task.status === 'done';
   const toggle = (e) => { e.stopPropagation(); toggleDone(task, onChange); };
-  const advance = async (e) => {
+  const begin = async (e) => {
     e.stopPropagation();
-    task.status = NEXT[task.status];
+    task.status = 'doing';
     await store.saveTask(task);
-    toast(`Passée à « ${statusLabel(task.status)} »`);
+    toast('Tâche en cours', { duration: 5000, action: 'Annuler', onAction: async () => {
+      const t = await store.getTask(task.id);
+      if (!t) return;
+      t.status = 'todo';
+      await store.saveTask(t);
+      onChange?.();
+    } });
     onChange?.();
   };
   const card = h('div', {
     class: `task-card ${done ? 'done' : ''} status-${task.status}`, tabindex: '0', role: 'button',
     dataset: { id: task.id }, draggable: draggable ? 'true' : null,
     onclick: async () => { if (await taskSheet(task)) onChange?.(); },
-    onkeydown: async (e) => { if (e.key === 'Enter' && e.target === card && await taskSheet(task)) onChange?.(); },
+    onkeydown: async (e) => { if (!isOpenKey(e, card)) return; e.preventDefault(); if (await taskSheet(task)) onChange?.(); },
   },
   h('button', { class: `task-check ${done ? 'on' : ''}`, 'aria-label': done ? 'Marquer comme pas faite' : 'Marquer comme faite', title: done ? 'Pas faite' : 'Faite', onclick: toggle }, icon('check')),
   h('div', { class: 'task-body' },
@@ -104,12 +115,12 @@ function taskCard(task, projects, { onChange, showProject = true, draggable = fa
       task.status === 'doing' && (!draggable || statusChip) ? h('span', { class: 'chip doing-chip' }, 'En cours') : null,
       showProject && project ? h('span', { class: 'chip project-chip' }, tile(project, 'mini'), project.name) : null,
       task.milestone ? h('span', { class: 'chip', title: 'Jalon' }, '◆ Jalon') : null,
-      dateChip(task),
+      dated ? dateChip(task) : null,
       task.notes ? h('span', { class: 'chip', title: 'Description' }, icon('text')) : null,
       task.noteId && !task.mainNote ? h('span', { class: 'chip', title: 'Case à cocher d’une note' }, icon('notes')) : null,
+      draggable && task.status === 'todo' ? h('button', { class: 'btn task-start', type: 'button', 'aria-label': `Commencer : ${task.title}`, onclick: begin }, 'Commencer') : null,
     ),
   ),
-  draggable && !done ? h('button', { class: 'task-next', title: `Passer à « ${statusLabel(NEXT[task.status])} »`, 'aria-label': `Passer à ${statusLabel(NEXT[task.status])}`, onclick: advance }, icon('back')) : null,
   );
   if (draggable) {
     card.addEventListener('dragstart', (e) => {
@@ -148,8 +159,8 @@ export function taskSheet(task = null, defaults = {}) {
       ...projects.map((p) => h('option', { value: p.id, selected: p.id === t.projectId }, p.name)));
     let status = t.status;
     const seg = h('div', { class: 'segmented' }, ...STATUS.map((s) => h('button', {
-      type: 'button', class: s.key === status ? 'active' : '', dataset: { key: s.key },
-      onclick: () => { status = s.key; seg.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.key === status)); },
+      type: 'button', class: s.key === status ? 'active' : '', 'aria-pressed': String(s.key === status), dataset: { key: s.key },
+      onclick: () => { status = s.key; seg.querySelectorAll('button').forEach((b) => setPressed(b, b.dataset.key === status)); },
     }, s.label)));
     const start = h('input', { class: 'field', type: 'date', value: t.start || '' });
     const due = h('input', { class: 'field', type: 'date', value: t.due || '' });
@@ -168,13 +179,12 @@ export function taskSheet(task = null, defaults = {}) {
     // Jalon de rattachement : imposé par la note principale pour ses cases à cocher.
     const lockedMs = store.milestoneFromNote(t);
     const parentMs = h('select', { class: 'field', disabled: lockedMs });
-    const msWrap = h('div', { class: 'stack-tight' }, h('div', { class: 'section-label' }, 'Jalon de rattachement'), parentMs,
-      lockedMs ? h('p', { class: 'muted small' }, 'Suit le titre sous lequel la case est écrite dans la note principale.') : null);
+    const msWrap = h('div', { class: 'stack-tight' }, h('div', { class: 'section-label' }, 'Jalon de rattachement'), parentMs);
     const paintMs = () => {
       const list = store.sortMilestones(allTasks.filter((x) => x.projectId && x.projectId === project.value && x.id !== t.id));
       parentMs.replaceChildren(h('option', { value: '' }, 'Aucun jalon'),
         ...list.map((m) => h('option', { value: m.id, selected: m.id === t.milestoneId }, m.title)));
-      msWrap.hidden = !list.length || milestone.checked;
+      msWrap.hidden = lockedMs || !list.length || milestone.checked;
     };
     project.addEventListener('change', paintCats);
     project.addEventListener('change', paintMs);
@@ -223,19 +233,23 @@ export function taskSheet(task = null, defaults = {}) {
       close(true);
     };
 
+    // Une case ou un titre de note : projet et jalon viennent de la note, on les lit en une ligne.
+    const parent = lockedMs && allTasks.find((x) => x.id === t.milestoneId);
+    const origin = t.noteId ? h('p', { class: 'linked-note' }, icon('notes'),
+      h('span', {}, [projects.find((p) => p.id === t.projectId)?.name || 'Sans projet', parent?.title].filter(Boolean).join(' · ')),
+      h('a', { class: 'link', href: t.projectId ? `#/projects/${t.projectId}/${t.noteId}` : `#/notes/${t.noteId}`, onclick: () => close(false) }, 'Ouvrir la note')) : null;
+
     const overlay = h('div', { class: 'overlay' },
       h('form', { class: 'sheet wide task-sheet', role: 'dialog', 'aria-modal': 'true', onsubmit: submit },
-        h('h2', {}, isNew ? 'Nouvelle tâche' : 'Tâche'),
+        h('h2', {}, isNew ? 'Nouvelle tâche' : t.milestone ? 'Jalon' : 'Tâche'),
         title,
         h('div', { class: 'section-label' }, 'Statut'), seg,
-        h('div', { class: 'section-label' }, 'Projet'), project,
-        catWrap,
-        msWrap,
-        t.noteId ? h('p', { class: 'muted small linked-note' }, icon('notes'), fromHeading ? 'Titre de la note principale : jalon lié à la note. ' : 'Case à cocher d’une note : le titre, la case et les dates restent liés. ',
-          h('a', { class: 'link', href: t.projectId ? `#/projects/${t.projectId}/${t.noteId}` : `#/notes/${t.noteId}`, onclick: () => close(false) }, 'Ouvrir la note')) : null,
         dateRow,
         autoRow,
-        h('label', { class: 'reveal' }, milestone, 'Jalon : une date clé, affichée en losange dans le Calendrier'),
+        origin || h('div', { class: 'stack-tight' }, h('div', { class: 'section-label' }, 'Projet'), project),
+        msWrap,
+        catWrap,
+        t.noteId ? null : h('label', { class: 'reveal' }, milestone, 'Jalon : une date clé, affichée en losange dans le Calendrier'),
         h('div', { class: 'section-label' }, 'Description'), notes,
         err,
         h('div', { class: 'sheet-actions' },
@@ -247,7 +261,7 @@ export function taskSheet(task = null, defaults = {}) {
       ),
     );
     closeOutside(overlay, () => close(false));
-    document.body.append(overlay);
+    openDialog(overlay, () => close(false));
     paintCats();
     paintMs();
     paintDates();
@@ -297,7 +311,7 @@ export async function renderBoard(container, { project, header }) {
 
   const prog = store.progress(tasks);
   const modeBar = modes.length > 1 ? h('div', { class: 'segmented mode-bar' }, ...modes.map(([k, label]) => h('button', {
-    class: mode === k ? 'active' : '', onclick: () => { viewMode[filter] = k; refresh(); },
+    class: mode === k ? 'active' : '', 'aria-pressed': String(mode === k), onclick: () => { viewMode[filter] = k; refresh(); },
   }, label))) : null;
   const summary = prog || modeBar
     ? h('div', { class: 'board-summary' },
@@ -321,11 +335,11 @@ export async function renderBoard(container, { project, header }) {
   const asList = mode === 'ms';
   const folded = readFold();
   const tabs = asList ? null : h('div', { class: 'board-tabs segmented' }, ...columns.map((c) => h('button', {
-    class: c.key === mobileCol[modeKey] ? 'active' : '', dataset: { key: c.key },
+    class: c.key === mobileCol[modeKey] ? 'active' : '', 'aria-pressed': String(c.key === mobileCol[modeKey]), dataset: { key: c.key },
     onclick: () => {
       mobileCol[modeKey] = c.key;
       board.querySelectorAll('.col').forEach((el) => el.classList.toggle('show', el.dataset.key === c.key));
-      tabs.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.key === c.key));
+      tabs.querySelectorAll('button').forEach((b) => setPressed(b, b.dataset.key === c.key));
     },
   }, c.label, h('span', { class: 'count' }, String(tasks.filter((t) => inView(c)(t) && !(grouped && t.milestone)).length)))));
 
@@ -405,10 +419,11 @@ const ALL_COLUMNS = [
 
 export async function renderAllTasks(container, { header }) {
   const refresh = () => renderAllTasks(container, { header });
-  const list = await store.listProjects();
+  const everyProject = await store.listProjects();
+  const list = store.workProjects(everyProject); // sans les projets terminés ou abandonnés, ceux en pause à la fin
   const projects = new Map(list.map((p) => [p.id, p]));
   const all = await store.listTasks();
-  const tasks = all.filter((t) => !t.milestone && t.status !== 'done');
+  const tasks = all.filter((t) => !t.milestone && t.status !== 'done' && (!t.projectId || projects.has(t.projectId)));
 
   // Les tâches d'un même projet se suivent (ordre du classement), et dans un projet celles d'un même jalon.
   const place = new Map(list.map((p, i) => [p.id, i]));
@@ -420,16 +435,21 @@ export async function renderAllTasks(container, { header }) {
 
   const count = (c) => String(tasks.filter(c.has).length);
   const tabs = h('div', { class: 'board-tabs segmented' }, ...ALL_COLUMNS.map((c) => h('button', {
-    class: c.key === allCol ? 'active' : '', dataset: { key: c.key },
+    class: `tab-${c.key}${c.key === allCol ? ' active' : ''}${c.key === 'late' && tasks.some(isLate) ? ' has-late' : ''}`, 'aria-pressed': String(c.key === allCol), dataset: { key: c.key },
     onclick: () => {
       allCol = c.key;
       board.querySelectorAll('.col').forEach((el) => el.classList.toggle('show', el.dataset.key === allCol));
-      tabs.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.key === allCol));
+      tabs.querySelectorAll('button').forEach((b) => setPressed(b, b.dataset.key === allCol));
     },
   }, c.label, h('span', { class: 'count' }, count(c)))));
 
   const board = h('div', { class: 'board all-board' }, ...ALL_COLUMNS.map((c) => {
-    const inCol = tasks.filter(c.has).sort(byProject);
+    // Ce qui est dû aujourd'hui passe en tête, tous projets confondus ; le reste suit par projet.
+    const isToday = (t) => dueState(t) === 'today';
+    const inCol = tasks.filter((t) => c.has(t) && !isToday(t)).sort(byProject);
+    const forToday = tasks.filter((t) => c.has(t) && isToday(t)).sort(byProject);
+    const todayCards = forToday.length ? [h('h3', { class: 'proj-head today-head' }, 'Aujourd’hui', h('span', { class: 'count' }, String(forToday.length))),
+      ...forToday.map((t) => taskCard(t, projects, { onChange: refresh, showProject: true, draggable: true, dated: false }))] : [];
     // Le nom du projet une seule fois, au-dessus de ses tâches.
     const cards = inCol.flatMap((t, i) => {
       const el = taskCard(t, projects, { onChange: refresh, showProject: false, draggable: true, statusChip: c.key === 'late' });
@@ -441,7 +461,7 @@ export async function renderAllTasks(container, { header }) {
     });
     const col = h('section', { class: `col col-${c.key} ${c.key === allCol ? 'show' : ''}`, dataset: { key: c.key } },
       h('div', { class: 'col-head' }, h('h2', {}, c.label), h('span', { class: 'count' }, count(c))),
-      cards.length || c.key !== 'late' ? h('div', { class: 'col-list' }, ...cards) : h('p', { class: 'muted small' }, 'Rien en retard.'),
+      cards.length || c.key !== 'late' ? h('div', { class: 'col-list' }, ...todayCards, ...cards) : h('p', { class: 'muted small' }, 'Rien en retard.'),
       c.key === 'late' ? null : quickAdd(`all:${c.key}`, {
         label: `Ajouter une tâche dans ${c.label}`,
         projects: list,
@@ -554,8 +574,9 @@ function quickAdd(key, { label, withDoing, projects, onAdd }) {
 function msMeta(m, list, tasks) {
   const d = store.milestoneDates(m, tasks);
   const done = list.filter((t) => t.status === 'done').length;
+  const st = dueState({ due: d.due, status: d.open ? 'todo' : 'done' });
   return [
-    d.due || d.start ? h('span', { class: `ms-date-chip ${dueState({ due: d.due, status: d.open ? 'todo' : 'done' })}` }, rangeLabel(d.start, d.due)) : null,
+    d.due || d.start ? h('span', { class: `ms-date-chip ${st}` }, st === 'late' ? dueSign(st) : null, rangeLabel(d.start, d.due)) : null,
     list.length ? h('span', { class: 'count' }, `${done}/${list.length}`) : null,
   ];
 }

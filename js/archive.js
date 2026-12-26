@@ -657,11 +657,11 @@ export async function renderSettingsSection(el) {
   if (!dir) {
     el.replaceChildren(title,
       h('p', { class: 'muted' }, what),
-      h('ol', { class: 'steps' },
+      h('details', { class: 'how' }, h('summary', {}, 'Comment faire ?'), h('ol', { class: 'steps' },
         h('li', {}, 'Clique le bouton ci-dessous.'),
         h('li', {}, 'Choisis ou crée le dossier, par exemple « 9 - Projets » : Crescent y range tout directement. Documents, Bureau et Téléchargements sont refusés tels quels, mais un dossier à l’intérieur convient.'),
         h('li', {}, 'Accepte quand le navigateur demande à modifier les fichiers.'),
-      ),
+      )),
       status,
       h('button', { class: 'btn btn-primary', onclick: () => choose(rerender) }, icon('projects'), 'Choisir le dossier…'),
       h('p', { class: 'muted small' }, 'Ces fichiers sont lisibles par toute personne qui utilise ce PC. Les notes verrouillées n’y sont jamais copiées, et les photos restent dans Crescent.'),

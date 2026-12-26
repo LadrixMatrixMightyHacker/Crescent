@@ -9,7 +9,7 @@
 import * as db from './db.js';
 import * as store from './store.js';
 import { deriveKey, randomBytes, toB64, fromB64, makeVerifier, checkVerifier, encryptJSON, decryptJSON, encryptBytes, decryptBytes, ITERATIONS } from './crypto.js';
-import { h, icon, toast, confirmSheet, secretInput, revealToggle } from './util.js';
+import { h, icon, toast, confirmSheet, openDialog, secretInput, revealToggle } from './util.js';
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
 
 export const syncBus = new EventTarget();
@@ -469,7 +469,10 @@ export async function syncNow({ quiet = true } = {}) {
       text: offline ? 'Hors connexion · synchro en attente' : 'Synchro en erreur · réessai bientôt',
       error: err.message,
     });
-    if (err.message === 'not-signed-in') await signOut();
+    if (err.message === 'not-signed-in') {
+      await signOut();
+      setStatus({ busy: false, level: 'error', text: 'Synchro arrêtée : reconnecte-toi', error: '' });
+    }
   } finally {
     running = false;
     if (again) { again = false; schedule(500); }
@@ -620,6 +623,6 @@ function changeSheet(rerender) {
       h('div', { class: 'sheet-actions' }, h('button', { class: 'btn', type: 'button', onclick: close }, 'Annuler'), btn),
     ),
   );
-  document.body.append(overlay);
+  openDialog(overlay, close);
   p1.focus();
 }
