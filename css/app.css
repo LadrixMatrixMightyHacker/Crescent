@@ -530,7 +530,7 @@ a.card:hover, .project-card:hover { border-color: var(--line-2); background: #12
   .kb-bar .tool { flex: none; height: 42px; min-width: 42px; justify-content: center; color: var(--text); }
   .kb-bar .tool-sep { margin: 8px 2px; }
   .editor-page { padding-bottom: 200px; }
-  .project-grid { grid-template-columns: 1fr; }
+  .project-grid { grid-template-columns: minmax(0, 1fr); }
   .project-header h1 { font-size: 20px; }
   .side-projects { display: none; }
   .sync-alert {
@@ -628,7 +628,8 @@ a.card:hover, .project-card:hover { border-color: var(--line-2); background: #12
 .date-chip.today { color: var(--today); background: rgba(229, 184, 75, 0.12); }
 .date-chip.soon { color: var(--text); }
 .doing-chip { color: #9fc3ff; background: rgba(120, 160, 255, 0.12); }
-.btn.task-start { flex: none; margin-left: auto; height: 32px; padding: 0 10px; border-radius: 10px; font-size: 13px; }
+.btn.task-start { flex: none; margin-left: auto; height: 32px; padding: 0 10px; border-radius: 10px; font-size: 13px; position: relative; }
+.btn.task-start::before { content: ''; position: absolute; inset: -6px; } /* zone de toucher plus grande que le bouton */
 .segmented { display: flex; background: var(--bg); border: 1px solid var(--line-2); border-radius: 12px; padding: 3px; gap: 3px; }
 .segmented button, .segmented a { flex: 1; height: 38px; border-radius: 9px; color: var(--muted); font-size: 14px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
 .segmented button.active, .segmented a.active { background: var(--line-2); color: var(--text); font-weight: 600; }
@@ -647,12 +648,11 @@ select.field {
 
 @media (max-width: 899px) {
   .board-tabs, .board-tabs.segmented { display: flex; margin-bottom: 12px; }
-  .board { grid-template-columns: 1fr; }
+  .board { grid-template-columns: minmax(0, 1fr); } /* sans le 0, un long nom de projet élargit la page */
   .board .col { display: none; padding: 0; background: none; border: 0; min-height: 0; }
   .board .col.show { display: block; }
   .board .col-head { display: none; }
   .task-card { padding: 14px 12px; }
-  .btn.task-start { height: 40px; }
   .task-check { width: 26px; height: 26px; }
   body[data-view='tasks'] .fab { display: inline-flex; }
 }
@@ -750,7 +750,7 @@ div.cat-head { padding: 0; gap: 2px; }
 .board-tabs.scroll { overflow-x: auto; scrollbar-width: none; }
 .board-tabs.scroll button { flex: none; padding: 0 14px; }
 @media (max-width: 899px) {
-  .board.many { grid-auto-flow: row; grid-auto-columns: auto; grid-template-columns: 1fr; overflow: visible; }
+  .board.many { grid-auto-flow: row; grid-auto-columns: auto; grid-template-columns: minmax(0, 1fr); overflow: visible; }
   .mode-bar { width: 100%; }
   .mode-bar button { height: 40px; }
 }
@@ -881,6 +881,7 @@ button.state-chip { cursor: pointer; }
 .proj-head { display: flex; align-items: center; gap: 2px; }
 .proj-head:not(:first-child) { margin-top: 6px; }
 .proj-head .cal-fold { flex: 1; min-width: 0; padding: 0 6px 0 4px; }
+.proj-head .cal-fold-name { flex: 0 1 auto; } /* le nombre suit le nom, au lieu de filer au bout de la ligne */
 .proj-open { flex: none; width: 34px; height: 38px; border-radius: 8px; }
 .proj-open .icon { width: 14px; height: 14px; transform: rotate(180deg); }
 .col-late .col-head h2 { color: var(--late); }
@@ -1063,3 +1064,26 @@ body[data-view='calendar'] .main { scrollbar-gutter: stable; } /* une semaine vi
 .how summary { cursor: pointer; color: var(--muted); padding: 6px 0; }
 .how[open] summary { margin-bottom: 6px; }
 .search-head { justify-content: flex-start; gap: 8px; margin: 10px 0 2px; padding: 4px 14px; }
+
+/* 1.6.2 : tableaux de tâches plus compacts sur PC, surtout dans une petite fenêtre */
+@media (min-width: 900px) {
+  .board:not(.many) { gap: 14px; }
+  .board .col { padding: 10px; }
+  .board .col-head { padding: 2px 4px 8px; }
+  .board .col-head h2 { font-size: 15px; }
+  .board .col-list { gap: 8px; }
+  .board .task-card { gap: 8px; padding: 9px 10px; }
+  .board .task-title { font-size: 14px; }
+  .board .task-check { width: 20px; height: 20px; margin-top: 0; }
+  .board .task-meta { margin-top: 4px; }
+  .btn.task-start { height: 26px; padding: 0 8px; border-radius: 8px; font-size: 12px; }
+  .proj-head .cal-fold { gap: 6px; min-height: 32px; font-size: 13px; }
+  .proj-head .ptile { width: 20px; height: 20px; border-radius: 6px; }
+  .proj-open { width: 24px; height: 32px; }
+  .board .quick-add { height: 36px; margin-top: 8px; font-size: 14px; }
+}
+@media (min-width: 900px) and (max-width: 1199px) {
+  .tasks-page { padding-left: 24px; padding-right: 24px; }
+  .board:not(.many) { gap: 10px; }
+  .board .col { padding: 8px; }
+}
