@@ -90,13 +90,6 @@ export function medal(place) {
   return h('span', { class: `medal m${Math.min(place, 4)}`, title: `${place}${place === 1 ? 'er' : 'e'} au classement` }, String(place));
 }
 
-// Avancement en phase de lune : nouvelle lune à 0 %, pleine lune à 100 %.
-export function moonPhase(pct) {
-  const p = Math.min(Math.max(pct, 0), 100) / 100;
-  const lit = p ? `<path d="M10 1a9 9 0 0 1 0 18A${(Math.abs(1 - 2 * p) * 9).toFixed(2)} 9 0 0 ${p > 0.5 ? 1 : 0} 10 1Z"/>` : '';
-  return h('span', { class: 'moon', html: `<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="9"/>${lit}</svg>` });
-}
-
 export function shortDate(ts) {
   const d = new Date(ts);
   const now = new Date();
