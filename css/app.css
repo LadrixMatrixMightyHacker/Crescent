@@ -1087,3 +1087,8 @@ body[data-view='calendar'] .main { scrollbar-gutter: stable; } /* une semaine vi
   .board:not(.many) { gap: 10px; }
   .board .col { padding: 8px; }
 }
+
+/* iPhone, application installée : la page s'arrête parfois avant le bas de l'écran et laisse une bande vide sous la barre d'onglets. */
+@supports (-webkit-touch-callout: none) {
+  @media (display-mode: standalone) and (max-width: 899px) { html { height: 100vh; } }
+}
