@@ -1003,6 +1003,8 @@ body[data-view='calendar'] .main { scrollbar-gutter: stable; } /* une semaine vi
 .cal-pick { max-height: 260px; }
 /* Début, fin et durée d'une session, sur une seule ligne */
 .time-line { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; height: auto; min-height: 48px; padding: 0 6px 0 12px; }
+.time-range { display: inline-flex; align-items: center; gap: 8px; }
+.time-add { height: 46px; font-size: 16px; }
 .time-line:focus-within { border-color: var(--muted); }
 .time-line .icon { width: 20px; height: 20px; color: var(--muted); }
 .time-line input, .time-line select { height: 46px; min-width: 0; border: 0; background: none; font-size: 16px; }
@@ -1013,7 +1015,7 @@ body[data-view='calendar'] .main { scrollbar-gutter: stable; } /* une semaine vi
   appearance: none; -webkit-appearance: none; flex: none; margin-left: auto; padding: 0 26px 0 10px; color: var(--muted); cursor: pointer;
   background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%239b9ba2' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 4px center / 18px;
 }
-.time-line :is(input, select):focus-visible { outline: 2px solid var(--accent); outline-offset: -4px; border-radius: 8px; }
+.time-line :is(input, select, button):focus-visible { outline: 2px solid var(--accent); outline-offset: -4px; border-radius: 8px; }
 .cal-pick .pick-row { flex: none; padding: 8px 6px; }
 .cal-pick-text { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; }
 .cal-pick-title { flex: 1; min-width: 0; font-size: 15px; overflow-wrap: anywhere; }

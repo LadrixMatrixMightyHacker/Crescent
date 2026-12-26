@@ -555,7 +555,7 @@ export async function deleteTask(id) {
 }
 
 /* ---------- Sessions de travail (Calendrier) ---------- */
-// { date: 'AAAA-MM-JJ', start: 'HH:MM', minutes, title, taskIds } : les tâches sont
+// { date: 'AAAA-MM-JJ', start: 'HH:MM' ou '' sans horaire, minutes (0 sans durée), title, taskIds } : les tâches sont
 // citées par leur identifiant, une tâche supprimée disparaît donc de l'affichage.
 
 export async function listSessions() {
