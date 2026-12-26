@@ -10,7 +10,7 @@ import * as archive from './archive.js';
 import { renderBoard, renderAllTasks, taskSheet, progressBar, isEntering } from './tasks.js';
 import { renderCalendar, newSession, isDraggingSession } from './calendar.js';
 
-export const APP_VERSION = '1.5.1';
+export const APP_VERSION = '1.5.2';
 
 const NAV = [
   { name: 'notes', label: 'Notes', icon: 'notes' },
@@ -278,7 +278,7 @@ async function renderNoteSpace({ id, project = null }) {
   pendingSearch = null;
 
   const list = h('div', { class: 'note-list' });
-  const countEl = h('span', { class: 'muted' });
+  const countEl = project ? h('span', { class: 'muted' }) : null; // seulement dans un projet ouvert
   const editorPane = h('section', { class: 'notes-editor-pane' });
   const search = searchBox((q) => { notesState.query = q; refreshList(); }, query);
   const selCount = h('span', { class: 'sel-count' });
@@ -309,7 +309,7 @@ async function renderNoteSpace({ id, project = null }) {
     head = h('header', { class: 'list-header' },
       h('div', { class: 'page-title' },
         h('span', { class: 'mobile-moon' }, icon('logo', 'logo-mark')),
-        h('div', {}, h('h1', {}, 'Notes'), h('div', { class: 'sub' }, countEl)),
+        h('h1', {}, 'Notes'),
       ),
       h('div', { class: 'list-actions' },
         h('a', { class: 'icon-btn narrow-only', href: '#/settings', 'aria-label': 'Réglages' }, icon('gear')),
@@ -359,7 +359,7 @@ async function refreshList() {
   const alive = new Set(all.map((n) => n.id));
   for (const nid of notesState.selected) if (!alive.has(nid)) notesState.selected.delete(nid);
   updateSelectBar();
-  notesState.countEl.textContent = notesState.query
+  if (notesState.countEl) notesState.countEl.textContent = notesState.query
     ? `${notes.length} sur ${all.length}`
     : `${all.length} note${all.length > 1 ? 's' : ''}`;
   const activeId = editor?.note.id;
@@ -733,7 +733,7 @@ async function renderProjects() {
     );
   };
   main.replaceChildren(h('div', { class: 'page' },
-    pageHeader('Projets', `${projects.length} projet${projects.length > 1 ? 's' : ''}`, [
+    pageHeader('Projets', '', [
       h('button', { class: 'btn btn-primary', onclick: createProjectFlow }, icon('plus'), h('span', { class: 'wide-inline' }, 'Nouveau projet')),
     ]),
     projects.length
