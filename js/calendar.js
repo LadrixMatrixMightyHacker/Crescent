@@ -48,6 +48,49 @@ function suggestStart(date, sessions) {
   return toHM(Math.min(Math.max(soon, ...ends), DAY_MIN - 30));
 }
 
+/* ---------- Projets repliables ---------- */
+// Le choix est gardé sur l'appareil, et vaut pour la fiche d'une session comme pour « À planifier ».
+
+const FOLD_KEY = 'crescent.calFold';
+const readFold = () => { try { return new Set(JSON.parse(localStorage.getItem(FOLD_KEY) || '[]')); } catch { return new Set(); } };
+const saveFold = (set) => localStorage.setItem(FOLD_KEY, JSON.stringify([...set]));
+
+// Tâches rangées par projet, dans l'ordre donné ; « none » pour celles sans projet.
+function groupByProject(tasks, projects) {
+  const groups = new Map();
+  for (const t of tasks) {
+    const project = projects.get(t.projectId) || null;
+    const key = project?.id || 'none';
+    if (!groups.has(key)) groups.set(key, { key, project, tasks: [] });
+    groups.get(key).tasks.push(t);
+  }
+  return [...groups.values()];
+}
+
+function foldHead({ key, project }, closed, count, onToggle) {
+  return h('button', {
+    class: `cal-fold ${closed ? 'closed' : ''}`, type: 'button', 'aria-expanded': String(!closed), title: closed ? 'Déplier' : 'Replier', dataset: { key },
+    onclick: () => {
+      const folded = readFold();
+      if (folded.has(key)) folded.delete(key); else folded.add(key);
+      saveFold(folded);
+      onToggle();
+    },
+  }, h('span', { class: 'cat-chev' }, icon('down')), project ? tile(project, 'mini') : null,
+  h('span', { class: 'cal-fold-name' }, project?.name || 'Sans projet'), h('span', { class: 'count' }, count));
+}
+
+function foldAll(groups, onToggle) {
+  if (groups.length < 2) return null;
+  const folded = readFold();
+  const anyOpen = groups.some((g) => !folded.has(g.key));
+  return h('button', { class: 'cal-fold-all', type: 'button', onclick: () => {
+    for (const g of groups) { if (anyOpen) folded.add(g.key); else folded.delete(g.key); }
+    saveFold(folded);
+    onToggle();
+  } }, anyOpen ? 'Tout replier' : 'Tout déplier');
+}
+
 /* ---------- Fenêtre d'une session ---------- */
 
 // Renvoie la session enregistrée, ou null si rien n'a changé.
@@ -85,10 +128,12 @@ export async function sessionSheet(session = null, defaults = {}) {
     // Tâches : celles choisies en tête, puis celles encore à faire, par projet.
     const search = h('input', { class: 'field', type: 'search', placeholder: 'Chercher une tâche…', 'aria-label': 'Chercher une tâche', oninput: () => paintTasks() });
     const countText = h('div', { class: 'section-label' });
+    const foldAllSlot = h('span', {});
     const list = h('div', { class: 'pick-list cal-pick' });
     const first = new Set(chosen); // l'ordre ne bouge pas pendant qu'on coche
     const place = new Map(projects.map((p, i) => [p.id, p.id === defaults.projectId ? -1 : i]));
     const at = (t) => place.get(t.projectId) ?? Infinity;
+    const projectsById = new Map(projects.map((p) => [p.id, p]));
     const choices = tasks.filter((t) => first.has(t.id) || t.status !== 'done');
     const row = (t) => {
       const el = h('button', {
@@ -98,24 +143,33 @@ export async function sessionSheet(session = null, defaults = {}) {
           el.classList.toggle('selected', chosen.has(t.id));
           el.setAttribute('aria-pressed', String(chosen.has(t.id)));
           paintCount();
+          paintGroupCounts();
         },
       }, h('span', { class: 'sel-box' }, icon('check')), h('span', { class: 'cal-pick-title' }, t.title || 'Sans titre'), dateChip(t));
       return el;
     };
     const paintCount = () => { countText.textContent = chosen.size ? `Tâches de la session (${chosen.size})` : 'Tâches de la session'; };
+    // Replié, un projet dit combien de ses tâches sont cochées.
+    let groups = [];
+    const groupCount = (g) => { const n = g.tasks.filter((t) => chosen.has(t.id)).length; return n ? `${n}/${g.tasks.length}` : String(g.tasks.length); };
+    const paintGroupCounts = () => groups.forEach((g) => { list.querySelector(`.cal-fold[data-key="${g.key}"] .count`).textContent = groupCount(g); });
     function paintTasks() {
       const words = search.value.toLocaleLowerCase('fr').split(/\s+/).filter(Boolean);
-      const name = (t) => projects.find((p) => p.id === t.projectId)?.name || 'Sans projet';
+      const name = (t) => projectsById.get(t.projectId)?.name || 'Sans projet';
       const found = choices.filter((t) => { const hay = `${t.title} ${name(t)}`.toLocaleLowerCase('fr'); return words.every((w) => hay.includes(w)); });
       const rows = found.filter((t) => first.has(t.id)).map(row);
-      let last;
-      for (const t of found.filter((x) => !first.has(x.id)).sort((a, b) => (at(a) === at(b) ? 0 : at(a) - at(b)) || byDue(a, b))) {
-        const key = t.projectId || '';
-        if (key !== last) rows.push(h('div', { class: 'cal-pick-head' }, name(t)));
-        last = key;
-        rows.push(row(t));
+      const rest = found.filter((x) => !first.has(x.id)).sort((a, b) => (at(a) === at(b) ? 0 : at(a) - at(b)) || byDue(a, b));
+      groups = groupByProject(rest, projectsById);
+      const folded = readFold();
+      for (const g of groups) {
+        const closed = !words.length && folded.has(g.key); // une recherche déplie tout
+        rows.push(foldHead(g, closed, groupCount(g), paintTasks));
+        if (!closed) rows.push(...g.tasks.map(row));
       }
+      foldAllSlot.replaceChildren(...[words.length ? null : foldAll(groups, paintTasks)].filter(Boolean));
+      const top = list.scrollTop;
       list.replaceChildren(...(rows.length ? rows : [h('p', { class: 'muted small' }, choices.length ? 'Aucune tâche ne correspond.' : 'Aucune tâche à faire pour l’instant.')]));
+      list.scrollTop = top;
     }
 
     const err = h('p', { class: 'form-error', hidden: true });
@@ -151,7 +205,7 @@ export async function sessionSheet(session = null, defaults = {}) {
           h('label', {}, h('span', { class: 'section-label' }, 'Fin'), end)),
         lengthText,
         h('div', { class: 'quick-chips' }, ...chips.map(([, b]) => b)),
-        countText,
+        h('div', { class: 'cal-pick-top' }, countText, foldAllSlot),
         choices.length > 6 ? search : null,
         list,
         err,
@@ -310,24 +364,28 @@ export async function renderCalendar(container, { filter, onFilter, header }) {
   const at = (t) => place.get(t.projectId) ?? 1e9;
   const waiting = allTasks.filter((t) => !t.milestone && t.status !== 'done' && !planned.has(t.id)
     && (filter === undefined || (t.projectId || null) === filter))
-    .sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999') || at(a) - at(b) || byDue(a, b));
+    .sort((a, b) => (at(a) === at(b) ? 0 : at(a) - at(b)) || byDue(a, b));
+  const waitGroups = groupByProject(waiting, projects);
+  const folded = readFold();
   const select = h('select', { class: 'field', 'aria-label': 'Projet', onchange: () => onFilter(select.value === 'all' ? undefined : select.value === 'none' ? null : select.value) },
     h('option', { value: 'all' }, 'Tous les projets'),
     ...projectList.map((p) => h('option', { value: p.id, selected: p.id === filter }, p.name)),
     h('option', { value: 'none', selected: filter === null }, 'Sans projet'));
   const waitingRow = (t) => {
-    const p = projects.get(t.projectId);
     const row = h('div', { class: 'cal-wait', dataset: { id: t.id }, draggable: 'true' },
       h('button', { class: 'cal-wait-main', type: 'button', title: 'Ouvrir la tâche', onclick: async () => { if (await taskSheet(t)) refresh(); } },
-        p ? h('span', { title: p.name }, tile(p, 'mini')) : null, h('span', { class: 'cal-wait-title' }, t.title || 'Sans titre'), dateChip(t)),
+        h('span', { class: 'cal-wait-title' }, t.title || 'Sans titre'), dateChip(t)),
       h('button', { class: 'btn cal-plan', type: 'button', 'aria-label': `Planifier : ${t.title}`, onclick: () => planTask(t, sessions) }, 'Planifier'));
     draggable(row, 'task', t.id);
     return row;
   };
   const waitEl = h('section', { class: 'panel cal-waiting' },
-    h('div', { class: 'cal-waiting-head' }, h('h2', {}, 'À planifier'), h('span', { class: 'muted' }, String(waiting.length))),
+    h('div', { class: 'cal-waiting-head' }, h('h2', {}, 'À planifier', h('span', { class: 'count' }, String(waiting.length))), foldAll(waitGroups, refresh)),
     projectList.length ? select : null,
-    waiting.length ? h('div', { class: 'cal-wait-list' }, ...waiting.map(waitingRow))
+    waiting.length ? h('div', { class: 'cal-wait-list' }, ...waitGroups.flatMap((g) => {
+      const closed = folded.has(g.key);
+      return [foldHead(g, closed, String(g.tasks.length), refresh), ...(closed ? [] : g.tasks.map(waitingRow))];
+    }))
       : h('p', { class: 'muted small' }, 'Aucune tâche en attente d’une session.'));
 
   // Redessiner garde la place dans la liste des tâches.

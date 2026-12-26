@@ -929,8 +929,7 @@ a.proj-head:hover span:last-child { text-decoration: underline; text-underline-o
 
 .cal-waiting { display: flex; flex-direction: column; gap: 10px; }
 .cal-waiting .field { height: 40px; font-size: 14px; }
-.cal-wait { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); }
-.cal-wait:first-child { border-top: 0; }
+.cal-wait { display: flex; align-items: center; gap: 8px; padding: 8px 0 8px 24px; }
 .cal-wait-main { flex: 1; min-width: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; text-align: left; }
 .cal-wait-title { flex: 1 1 60%; min-width: 0; font-size: 14px; overflow-wrap: anywhere; }
 .cal-wait-main .chip { font-size: 12px; }
@@ -939,7 +938,21 @@ a.proj-head:hover span:last-child { text-decoration: underline; text-underline-o
 .cal-pick .pick-row { flex: none; padding: 8px 6px; }
 .cal-pick-title { flex: 1; min-width: 0; font-size: 15px; overflow-wrap: anywhere; }
 .cal-pick .chip { flex: none; font-size: 12px; }
-.cal-pick-head { flex: none; padding: 10px 6px 2px; font-size: 13px; font-weight: 600; color: var(--muted); }
+/* Projets repliables dans les listes de tâches à affecter */
+.cal-fold {
+  flex: none; display: flex; align-items: center; gap: 8px; width: 100%; min-height: 38px; padding: 0 6px;
+  border-radius: 8px; font-size: 14px; font-weight: 600; text-align: left;
+}
+.cal-fold:hover { background: var(--panel-2); }
+.sheet .cal-fold:hover { background: var(--panel); }
+.cal-fold .cat-chev .icon { width: 12px; height: 12px; align-items: center; justify-content: center; }
+.cal-fold.closed .cat-chev svg { transform: rotate(-90deg); }
+.cal-fold-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cal-fold .count, .cal-waiting-head .count { color: var(--muted); font-weight: 400; }
+.cal-waiting-head .count { margin-left: 8px; }
+.cal-fold-all { flex: none; padding: 6px 0; font-size: 13px; color: var(--muted); }
+.cal-fold-all:hover { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+.cal-pick-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 
 @media (min-width: 900px) {
   .cal-page { padding-top: 28px; }
@@ -974,6 +987,8 @@ a.proj-head:hover span:last-child { text-decoration: underline; text-underline-o
   .cal-cell { height: 48px; }
   .cal-dues .chip { min-height: 34px; }
   .cal-task, .cal-wait-main { min-height: 40px; }
+  .cal-fold { min-height: 44px; }
+  .cal-fold-all { padding: 12px 0; }
   .cal-waiting .field { font-size: 16px; }
   .cal-page { padding-bottom: 110px; }
 }
