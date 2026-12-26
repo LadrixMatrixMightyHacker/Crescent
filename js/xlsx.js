@@ -39,7 +39,7 @@ function palette(color) {
   let base = color;
   const [r, g, b] = [1, 3, 5].map((i) => parseInt(base.slice(i, i + 2), 16));
   if (0.299 * r + 0.587 * g + 0.114 * b > 200) base = mix(base, '#000000', 0.3);
-  return { todo: mix(base, '#ffffff', 0.6), doing: base, done: mix(base, '#000000', 0.45), ms: '#3a3a42' };
+  return { todo: mix(base, '#ffffff', 0.6), planned: base, done: mix(base, '#000000', 0.45), ms: '#3a3a42' };
 }
 
 /* ---------- Styles ---------- */
@@ -122,7 +122,7 @@ function arrange(tasks) {
     out.push({
       t: m,
       // Un jalon n'est atteint que si toutes ses tâches le sont.
-      status: m.status === 'done' && !store.milestoneReached(m, kids) ? 'doing' : m.status,
+      status: m.status === 'done' && !store.milestoneReached(m, kids) ? 'todo' : m.status,
       span: spans.length ? [Math.min(...spans.map((s) => s[0])), Math.max(...spans.map((s) => s[1]))] : null,
     });
     for (const k of kids) out.push({ t: k, status: k.status, span: span(k), parent: m });
@@ -194,7 +194,7 @@ function ganttSheet(title, subtitle, groups, general) {
   // Légende à gauche, mois (ou années) à droite.
   const months = [
     { v: 'À faire', s: { fill: colors.todo, align: 'center' } },
-    { v: 'En cours', s: { fill: colors.doing, align: 'center' } },
+    { v: 'Planifiée', s: { fill: colors.planned, align: 'center' } },
     { v: 'Fait', s: { fill: colors.done, color: '#ffffff', align: 'center' } },
     { v: 'Jalon ◆', s: { fill: colors.ms, color: '#ffffff', align: 'center' } },
   ];

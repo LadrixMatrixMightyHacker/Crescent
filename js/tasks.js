@@ -1,7 +1,8 @@
-// Tâches façon Planner : colonnes À faire / En cours / Fait, dates, projets.
+// Tâches façon Planner : colonnes À faire / Planifiée / Fait, dates, projets.
 import { h, icon, toast, confirmSheet, closeOutside, openDialog, setPressed, isOpenKey } from './util.js';
 import * as store from './store.js';
 import { projectIconSVG } from './projicons.js';
+import { planTask, unplanTask } from './calendar.js';
 
 const STATUS = store.TASK_STATUSES;
 
@@ -85,23 +86,28 @@ export async function toggleDone(task, onChange) {
   onChange?.();
 }
 
-function taskCard(task, projects, { onChange, showProject = true, draggable = false, statusChip = false } = {}) {
+const sessionLabel = (s) => `${dayLabel(s.date)}${s.start ? ` à ${s.start}` : ''}`;
+
+// Propose une session pour la tâche. Renvoie true si elle a été planifiée.
+const plan = (task) => planTask(task, { date: store.todayISO(), projectId: task.projectId });
+
+// Donne à une tâche le statut choisi : « Planifiée » demande une session, « À faire » retire de celles à venir.
+async function setStatus(task, status, next) {
+  if (status === 'planned' && !next.has(task.id) && !await plan(task)) return false;
+  const stored = status === 'done' ? 'done' : 'todo';
+  if (task.status !== stored) { task.status = stored; await store.saveTask(task); }
+  if (status === 'todo' && next.has(task.id)) await unplanTask(task, () => redraw());
+  return true;
+}
+
+// Redessine le tableau affiché, s'il l'est encore.
+let shown = null; // { container, refresh }
+const redraw = () => shown?.container.querySelector('.tasks-page') && document.body.dataset.view === 'tasks' && shown.refresh();
+
+function taskCard(task, projects, { onChange, showProject = true, draggable = false, session = null, onPlan = null } = {}) {
   const project = task.projectId ? projects.get(task.projectId) : null;
   const done = task.status === 'done';
   const toggle = (e) => { e.stopPropagation(); toggleDone(task, onChange); };
-  const begin = async (e) => {
-    e.stopPropagation();
-    task.status = 'doing';
-    await store.saveTask(task);
-    toast('Tâche en cours', { duration: 5000, action: 'Annuler', onAction: async () => {
-      const t = await store.getTask(task.id);
-      if (!t) return;
-      t.status = 'todo';
-      await store.saveTask(t);
-      onChange?.();
-    } });
-    onChange?.();
-  };
   const card = h('div', {
     class: `task-card ${done ? 'done' : ''} status-${task.status}`, tabindex: '0', role: 'button',
     dataset: { id: task.id }, draggable: draggable ? 'true' : null,
@@ -112,13 +118,13 @@ function taskCard(task, projects, { onChange, showProject = true, draggable = fa
   h('div', { class: 'task-body' },
     h('div', { class: 'task-title' }, task.title || 'Sans titre'),
     h('div', { class: 'task-meta' },
-      task.status === 'doing' && (!draggable || statusChip) ? h('span', { class: 'chip doing-chip' }, 'En cours') : null,
       showProject && project ? h('span', { class: 'chip project-chip' }, tile(project, 'mini'), project.name) : null,
       task.milestone ? h('span', { class: 'chip', title: 'Jalon' }, '◆ Jalon') : null,
       dateChip(task),
+      session && !done ? h('span', { class: 'chip session-chip', title: 'Prochaine session' }, icon('clock'), h('span', { class: 'sr-only' }, 'Session : '), sessionLabel(session)) : null,
       task.notes ? h('span', { class: 'chip', title: 'Description' }, icon('text')) : null,
       task.noteId && !task.mainNote ? h('span', { class: 'chip', title: 'Case à cocher d’une note' }, icon('notes')) : null,
-      draggable && task.status === 'todo' ? h('button', { class: 'btn task-start', type: 'button', 'aria-label': `Commencer : ${task.title}`, onclick: begin }, 'Commencer') : null,
+      onPlan && !session && !done && !task.milestone ? h('button', { class: 'btn task-start', type: 'button', 'aria-label': `Planifier : ${task.title}`, onclick: (e) => { e.stopPropagation(); onPlan(task); } }, 'Planifier') : null,
     ),
   ),
   );
@@ -135,9 +141,16 @@ function taskCard(task, projects, { onChange, showProject = true, draggable = fa
 
 // Ajoute une tâche ; dans un projet, elle va aussi dans la note principale.
 async function addTask(fields) {
-  const { note } = await store.addTask(fields);
+  const { task, note } = await store.addTask(fields);
   if (note === 'locked') toast('Tâche ajoutée, mais pas dans la note principale : elle est verrouillée.', { duration: 5000 });
   if (note === 'none') toast('Tâche ajoutée. Ce projet n’a pas de note principale où l’écrire.', { duration: 5000 });
+  return task;
+}
+
+// Après un ajout dans « Planifiée » : choisir sa session.
+async function planAdded(task, refresh) {
+  if (await plan(task)) refresh();
+  else toast('Tâche ajoutée dans « À faire », sans session.');
 }
 
 // Une case de la note principale peut avoir sa propre catégorie ; ailleurs, elle suit sa note.
@@ -157,10 +170,19 @@ export function taskSheet(task = null, defaults = {}) {
     const project = h('select', { class: 'field', disabled: !!t.noteId },
       h('option', { value: '' }, 'Sans projet'),
       ...projects.map((p) => h('option', { value: p.id, selected: p.id === t.projectId }, p.name)));
-    let status = t.status;
+    const next = await store.nextSessions();
+    let status = store.taskStatus(t, next);
+    const planned = next.get(t.id);
+    const sessionLine = h('p', { class: 'muted small' });
+    const paintStatus = () => {
+      if (milestone.checked && status === 'planned') status = 'todo'; // un jalon ne va pas dans une session
+      seg.querySelectorAll('button').forEach((b) => { setPressed(b, b.dataset.key === status); b.hidden = b.dataset.key === 'planned' && milestone.checked; });
+      sessionLine.hidden = status !== 'planned';
+      sessionLine.textContent = planned ? `Session : ${sessionLabel(planned)}` : 'Tu choisiras la session après avoir enregistré.';
+    };
     const seg = h('div', { class: 'segmented' }, ...STATUS.map((s) => h('button', {
       type: 'button', class: s.key === status ? 'active' : '', 'aria-pressed': String(s.key === status), dataset: { key: s.key },
-      onclick: () => { status = s.key; seg.querySelectorAll('button').forEach((b) => setPressed(b, b.dataset.key === status)); },
+      onclick: () => { status = s.key; paintStatus(); },
     }, s.label)));
     const start = h('input', { class: 'field', type: 'date', value: t.start || '' });
     const due = h('input', { class: 'field', type: 'date', value: t.due || '' });
@@ -200,6 +222,7 @@ export function taskSheet(task = null, defaults = {}) {
       h('p', { class: 'muted small' }, 'Automatiques : du début de la première tâche du jalon à la fin de la dernière.')) : null;
     const paintDates = () => { dateRow.hidden = isAuto(); if (autoRow) autoRow.hidden = !isAuto(); };
     milestone.addEventListener('change', paintDates);
+    milestone.addEventListener('change', paintStatus);
     const notes = h('textarea', { class: 'field', rows: '3', placeholder: 'Description, liens…' });
     notes.value = t.notes || '';
     const err = h('p', { class: 'form-error', hidden: true });
@@ -218,11 +241,12 @@ export function taskSheet(task = null, defaults = {}) {
         err.hidden = false;
         return;
       }
-      const fields = { title: title.value.trim(), projectId: project.value || null, status, start: start.value || null, due: due.value || null, notes: notes.value.trim(), milestone: milestone.checked, categoryId: (!catWrap.hidden && category.value) || null };
+      const fields = { title: title.value.trim(), projectId: project.value || null, status: status === 'done' ? 'done' : 'todo', start: start.value || null, due: due.value || null, notes: notes.value.trim(), milestone: milestone.checked, categoryId: (!catWrap.hidden && category.value) || null };
       if (catFromNote(t)) delete fields.categoryId;
       if (!lockedMs) fields.milestoneId = (!msWrap.hidden && parentMs.value) || null;
-      if (isNew) await addTask(fields);
-      else await store.saveTask(Object.assign(task, fields));
+      const saved = isNew ? await addTask(fields) : await store.saveTask(Object.assign(task, fields));
+      overlay.remove();
+      if (!saved.milestone && status !== 'done' && !await setStatus(saved, status, next)) toast('Tâche enregistrée dans « À faire », sans session.');
       close(true);
     };
     const remove = async () => {
@@ -243,7 +267,7 @@ export function taskSheet(task = null, defaults = {}) {
       h('form', { class: 'sheet wide task-sheet', role: 'dialog', 'aria-modal': 'true', onsubmit: submit },
         h('h2', {}, isNew ? 'Nouvelle tâche' : t.milestone ? 'Jalon' : 'Tâche'),
         title,
-        h('div', { class: 'section-label' }, 'Statut'), seg,
+        h('div', { class: 'section-label' }, 'Statut'), seg, sessionLine,
         dateRow,
         autoRow,
         origin || h('div', { class: 'stack-tight' }, h('div', { class: 'section-label' }, 'Projet'), project),
@@ -265,6 +289,7 @@ export function taskSheet(task = null, defaults = {}) {
     paintCats();
     paintMs();
     paintDates();
+    paintStatus();
     if (isNew) title.focus();
   });
 }
@@ -298,6 +323,8 @@ export async function renderBoard(container, { project, header }) {
   const projects = new Map([[project.id, project]]);
   const tasks = await store.listTasks({ projectId: filter });
   const refresh = () => renderBoard(container, { project, header });
+  const next = await store.nextSessions();
+  const planCard = async (t) => { await plan(t); refresh(); };
   const milestones = store.sortMilestones(tasks);
   const msIds = new Set(milestones.map((m) => m.id));
   const modes = [milestones.length ? ['ms', 'Par jalon'] : null, ['status', 'Par statut']].filter(Boolean);
@@ -323,7 +350,7 @@ export async function renderBoard(container, { project, header }) {
   const columns = mode === 'ms'
     ? [...milestones.map((m) => ({ key: m.id, label: m.title, ms: m, has: (t) => !t.milestone && msOf(t) === m.id, fields: { milestoneId: m.id } })),
       { key: 'none', label: 'Sans jalon', has: (t) => !t.milestone && !msOf(t), fields: { milestoneId: null } }]
-    : STATUS.map((st) => ({ key: st.key, label: st.label, has: (t) => t.status === st.key, fields: { status: st.key }, status: st.key }));
+    : STATUS.map((st) => ({ key: st.key, label: st.label, has: (t) => store.taskStatus(t, next) === st.key, fields: {}, status: st.key }));
   // Vue par statut d'un projet avec jalons : les cartes sont rangées sous leur jalon.
   const grouped = mode === 'status' && milestones.length > 0;
   const doneMs = new Set(grouped ? milestones.filter(msDone).map((m) => m.id) : []);
@@ -346,7 +373,7 @@ export async function renderBoard(container, { project, header }) {
   const defaults = { projectId: filter };
   const board = h('div', { class: asList ? 'ms-list' : 'board' }, ...columns.map((c) => {
     const inCol = tasks.filter(inView(c)).sort(sortTasks);
-    const card = (t) => taskCard(t, projects, { onChange: refresh, showProject: false, draggable: true, statusChip: mode !== 'status' });
+    const card = (t) => taskCard(t, projects, { onChange: refresh, showProject: false, draggable: true, session: next.get(t.id), onPlan: planCard });
     let list;
     if (grouped) {
       // Sous-titres par jalon encore ouvert, là où il a des tâches ; sans aucune tâche, dans la colonne de son statut.
@@ -364,8 +391,12 @@ export async function renderBoard(container, { project, header }) {
     }
     const quick = quickAdd(`${modeKey}:${c.key}`, {
       label: `Ajouter une tâche dans ${c.label}`,
-      withDoing: mode !== 'status',
-      onAdd: async (fields) => { await addTask({ ...fields, ...defaults, ...c.fields }); await refresh(); },
+      withPlan: mode !== 'status',
+      onAdd: async ({ planned, ...fields }) => {
+        const task = await addTask({ ...fields, ...defaults, ...c.fields });
+        await refresh();
+        if (planned || c.status === 'planned') await planAdded(task, refresh);
+      },
     });
     const foldKey = c.ms ? c.key : `none:${filter}`;
     const closed = asList && folded.has(foldKey);
@@ -391,13 +422,14 @@ export async function renderBoard(container, { project, header }) {
         toast('Cette case est écrite dans la note principale : elle suit le titre sous lequel elle se trouve. Déplace-la dans la note.', { duration: 5000 });
         return;
       }
-      Object.assign(t, c.fields);
-      await store.saveTask(t);
+      if (c.status) await setStatus(t, c.status, next);
+      else await store.saveTask(Object.assign(t, c.fields));
       refresh();
     });
     return col;
   }));
 
+  shown = { container, refresh };
   mount(container,
     header(async () => { if (await taskSheet(null, defaults)) refresh(); }),
     summary,
@@ -407,13 +439,13 @@ export async function renderBoard(container, { project, header }) {
   );
 }
 
-/* ---------- Toutes les tâches (onglet Tâches) : à faire, en cours, en retard ---------- */
+/* ---------- Toutes les tâches (onglet Tâches) : à faire, planifiée, en retard ---------- */
 
 let allCol = 'todo'; // colonne affichée sur téléphone
 const isLate = (t) => dueState(t) === 'late';
 const ALL_COLUMNS = [
-  { key: 'todo', label: 'À faire', has: (t) => t.status === 'todo' && !isLate(t) },
-  { key: 'doing', label: 'En cours', has: (t) => t.status === 'doing' && !isLate(t) },
+  { key: 'todo', label: 'À faire', has: (t, next) => store.taskStatus(t, next) === 'todo' && !isLate(t) },
+  { key: 'planned', label: 'Planifiée', has: (t, next) => store.taskStatus(t, next) === 'planned' && !isLate(t) },
   { key: 'late', label: 'En retard', has: isLate },
 ];
 
@@ -439,6 +471,8 @@ export async function renderAllTasks(container, { header }) {
   const list = store.workProjects(everyProject); // sans les projets terminés ou abandonnés, ceux en pause à la fin
   const projects = new Map(list.map((p) => [p.id, p]));
   const all = await store.listTasks();
+  const next = await store.nextSessions();
+  const planCard = async (t) => { await plan(t); refresh(); };
   const tasks = all.filter((t) => !t.milestone && t.status !== 'done' && (!t.projectId || projects.has(t.projectId)));
 
   // Les tâches d'un même projet se suivent (ordre du classement), et dans un projet celles d'un même jalon.
@@ -449,7 +483,8 @@ export async function renderAllTasks(container, { header }) {
   const byProject = (a, b) => cmp(at(place, a.projectId), at(place, b.projectId))
     || cmp(at(msPlace, a.milestoneId), at(msPlace, b.milestoneId)) || sortTasks(a, b);
 
-  const count = (c) => String(tasks.filter(c.has).length);
+  const inColumn = (c) => tasks.filter((t) => c.has(t, next));
+  const count = (c) => String(inColumn(c).length);
   const tabs = h('div', { class: 'board-tabs segmented' }, ...ALL_COLUMNS.map((c) => h('button', {
     class: `tab-${c.key}${c.key === allCol ? ' active' : ''}${c.key === 'late' && tasks.some(isLate) ? ' has-late' : ''}`, 'aria-pressed': String(c.key === allCol), dataset: { key: c.key },
     onclick: () => {
@@ -461,7 +496,7 @@ export async function renderAllTasks(container, { header }) {
 
   const folded = readFold();
   const board = h('div', { class: 'board all-board' }, ...ALL_COLUMNS.map((c) => {
-    const inCol = tasks.filter(c.has).sort(byProject);
+    const inCol = inColumn(c).sort(byProject);
     // Le nom du projet une seule fois, au-dessus de ses tâches ; le toucher les replie.
     const byKey = new Map();
     for (const t of inCol) {
@@ -472,7 +507,7 @@ export async function renderAllTasks(container, { header }) {
     const cards = [...byKey].flatMap(([key, group]) => {
       const closed = folded.has(allFoldKey(c.key, key));
       return [projectHead(projects.get(key), group.length, closed, allFoldKey(c.key, key), refresh),
-        ...(closed ? [] : group.map((t) => taskCard(t, projects, { onChange: refresh, showProject: false, draggable: true, statusChip: c.key === 'late' })))];
+        ...(closed ? [] : group.map((t) => taskCard(t, projects, { onChange: refresh, showProject: false, draggable: true, session: next.get(t.id), onPlan: planCard })))];
     });
     const col = h('section', { class: `col col-${c.key} ${c.key === allCol ? 'show' : ''}`, dataset: { key: c.key } },
       h('div', { class: 'col-head' }, h('h2', {}, c.label), h('span', { class: 'count' }, count(c))),
@@ -483,8 +518,9 @@ export async function renderAllTasks(container, { header }) {
         onAdd: async (fields) => {
           const key = allFoldKey(c.key, fields.projectId || 'none');
           if (readFold().has(key)) toggleKey(key); // la tâche ajoutée doit se voir
-          await addTask({ ...fields, status: c.key });
+          const task = await addTask(fields);
           await refresh();
+          if (c.key === 'planned') await planAdded(task, refresh);
         },
       }));
     col.addEventListener('dragover', (e) => { e.preventDefault(); col.classList.add('over'); });
@@ -493,17 +529,16 @@ export async function renderAllTasks(container, { header }) {
       e.preventDefault();
       col.classList.remove('over');
       const t = await store.getTask(e.dataTransfer.getData('text/plain'));
-      if (!t || c.has(t)) return;
+      if (!t || c.has(t, next)) return;
       if (c.key === 'late') { toast('Une tâche passe en retard toute seule quand son échéance est dépassée.'); return; }
-      if (isLate(t)) toast('Elle reste en retard tant que son échéance est passée : ouvre-la pour changer la date.', { duration: 5000 });
-      if (t.status === c.key) return;
-      t.status = c.key;
-      await store.saveTask(t);
+      if (isLate(t) && (c.key === 'todo' || next.has(t.id))) { toast('Elle reste en retard tant que son échéance est passée : ouvre-la pour changer la date.', { duration: 5000 }); return; }
+      await setStatus(t, c.key, next);
       refresh();
     });
     return col;
   }));
 
+  shown = { container, refresh };
   mount(container, header(async () => { if (await taskSheet(null, {})) refresh(); }), tabs, board);
 }
 
@@ -520,12 +555,12 @@ for (const type of ['pointerup', 'pointercancel', 'dragend']) document.addEventL
 export const isEntering = () => pressing || !!document.activeElement?.closest('.quick') || !!document.querySelector('.task-card.dragging');
 
 // projects : propose aussi le choix du projet (onglet Tâches).
-function quickAdd(key, { label, withDoing, projects, onAdd }) {
-  const draft = drafts.get(key) || { title: '', due: null, doing: false };
+function quickAdd(key, { label, withPlan, projects, onAdd }) {
+  const draft = drafts.get(key) || { title: '', due: null, planned: false };
   const projectName = () => projects?.find((p) => p.id === lastProject)?.name || '';
   const today = store.todayISO();
   const presets = [['Aujourd’hui', today], ['Demain', addDays(today, 1)], ['Dans 7 jours', addDays(today, 7)]];
-  const keep = () => { if (draft.title || draft.due || draft.doing) drafts.set(key, draft); else drafts.delete(key); };
+  const keep = () => { if (draft.title || draft.due || draft.planned) drafts.set(key, draft); else drafts.delete(key); };
 
   const input = h('input', { class: 'quick-add', placeholder: '+ Ajouter une tâche', 'aria-label': label, value: draft.title, enterkeyhint: 'done' });
   // Garder le curseur dans le titre : le clavier du téléphone reste ouvert.
@@ -536,14 +571,14 @@ function quickAdd(key, { label, withDoing, projects, onAdd }) {
   const dateChip = h('label', { class: 'quick-chip quick-date' }, dateText, date);
   date.addEventListener('click', () => { try { date.showPicker?.(); } catch { /* le navigateur ouvre son propre choix */ } });
   date.addEventListener('change', () => { draft.due = date.value || null; keep(); paint(); });
-  const doing = withDoing ? chip('En cours', () => { draft.doing = !draft.doing; }) : null;
+  const planChip = withPlan ? chip('Planifiée', () => { draft.planned = !draft.planned; }) : null;
   const projectText = h('span', { class: 'quick-project-name' });
   const projectSel = projects?.length ? h('select', { 'aria-label': 'Projet de la tâche', onchange: () => { lastProject = projectSel.value; paint(); } },
     h('option', { value: '' }, 'Sans projet'), ...projects.map((p) => h('option', { value: p.id }, p.name))) : null;
   const projectChip = projectSel ? h('label', { class: 'quick-chip quick-date' }, projectText, projectSel) : null;
   const add = h('button', { class: 'btn btn-primary quick-submit', type: 'button', onpointerdown: (e) => e.preventDefault(), onmousedown: (e) => e.preventDefault(), onclick: () => submit() }, 'Ajouter');
   const el = h('div', { class: 'quick', dataset: { quick: key } }, input,
-    h('div', { class: 'quick-more' }, h('div', { class: 'quick-chips' }, projectChip, ...dayChips.map(([b]) => b), dateChip, doing), add));
+    h('div', { class: 'quick-more' }, h('div', { class: 'quick-chips' }, projectChip, ...dayChips.map(([b]) => b), dateChip, planChip), add));
 
   const press = (b, on) => { b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); };
   function paint() {
@@ -552,7 +587,7 @@ function quickAdd(key, { label, withDoing, projects, onAdd }) {
     dateChip.classList.toggle('on', custom);
     dateText.textContent = custom ? dayLabel(draft.due) : 'Date…';
     date.value = draft.due || '';
-    if (doing) press(doing, draft.doing);
+    if (planChip) press(planChip, draft.planned);
     if (projectChip) {
       projectText.textContent = projectName() || 'Projet…';
       projectSel.value = projectName() ? lastProject : '';
@@ -566,7 +601,8 @@ function quickAdd(key, { label, withDoing, projects, onAdd }) {
     const title = draft.title.trim();
     if (!title || busy) return;
     busy = true;
-    const fields = { title, due: draft.due, status: draft.doing ? 'doing' : 'todo' };
+    const fields = { title, due: draft.due };
+    if (planChip) fields.planned = draft.planned;
     if (projects) fields.projectId = projectName() ? lastProject : null;
     input.focus({ preventScroll: true });
     drafts.delete(key);

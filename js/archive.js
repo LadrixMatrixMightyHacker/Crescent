@@ -169,7 +169,8 @@ async function wantedFiles() {
     else if (n.role === 'main') wanted.push({ ...file, key: `pnote:${n.id}`, dir, base: fileBase(`Note principale - ${base}`, 'Note principale') });
     else wanted.push({ ...file, key: `pnote:${n.id}`, dir: catDir.get(`${n.projectId}/${n.categoryId || ''}`) || catDir.get(`${n.projectId}/`), base });
   }
-  const tasks = await store.listTasks();
+  const next = await store.nextSessions();
+  const tasks = (await store.listTasks()).map((t) => ({ ...t, status: store.taskStatus(t, next) }));
   const facts = (project, list) => [
     project && [project.name, project.color, project.state, project.categories],
     list.map((t) => [t.id, t.title, t.status, t.start, t.due, t.notes, !!t.milestone, t.milestoneId, t.categoryId, t.doneAt, isLate(t)]),
