@@ -50,7 +50,8 @@ export function createEditor(note, { onBack, onDeleted, onChangeProject, onToPro
       pinBtn.classList.toggle('active', note.pinned);
       pinBtn.setAttribute('aria-pressed', String(note.pinned));
       touch();
-      toast(note.pinned ? 'Note épinglée en haut de la liste' : 'Note désépinglée');
+      if (note.projectId) toast(note.pinned ? 'Note épinglée : elle s’affiche aussi dans Notes' : 'Note désépinglée : elle reste dans son projet');
+      else toast(note.pinned ? 'Note épinglée en haut de la liste' : 'Note désépinglée');
     },
   }, icon('pin'));
 

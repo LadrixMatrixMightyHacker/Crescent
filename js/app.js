@@ -10,7 +10,7 @@ import * as archive from './archive.js';
 import { renderBoard, renderAllTasks, taskSheet, progressBar, isEntering, dueState, dayLabel } from './tasks.js';
 import { renderCalendar, newSession, isDraggingSession } from './calendar.js';
 
-export const APP_VERSION = '1.6.6';
+export const APP_VERSION = '1.6.7';
 
 const NAV = [
   { name: 'notes', label: 'Notes', icon: 'notes' },
@@ -370,13 +370,15 @@ async function refreshList() {
   const st = notesState;
   const q = st.query.trim();
   // Une recherche depuis Notes regarde partout, y compris dans les projets.
+  // Sans recherche, Notes montre les notes libres et toutes les notes épinglées, même celles d'un projet.
   const everywhere = !st.projectId && !!q;
-  const all = await store.listNotes(everywhere ? { all: true } : { projectId: st.projectId || undefined });
-  const projects = everywhere ? new Map((await store.listProjects()).map((p) => [p.id, p])) : new Map();
+  const projects = st.projectId ? new Map() : new Map((await store.listProjects()).map((p) => [p.id, p]));
+  let all = await store.listNotes(st.projectId ? { projectId: st.projectId } : { all: true });
+  if (!st.projectId && !everywhere) all = all.filter((n) => n.pinned || !projects.has(n.projectId));
   if (st !== notesState || q !== st.query.trim()) return; // on a changé de page ou de recherche entre-temps
   const found = all.filter((n) => matches(n, q));
-  const inProject = found.filter((n) => projects.has(n.projectId));
-  const notes = [...found.filter((n) => !projects.has(n.projectId)), ...inProject];
+  const inProject = everywhere ? found.filter((n) => projects.has(n.projectId)) : [];
+  const notes = everywhere ? [...found.filter((n) => !projects.has(n.projectId)), ...inProject] : found;
   notesState.visible = notes;
   const alive = new Set(all.map((n) => n.id));
   for (const nid of notesState.selected) if (!alive.has(nid)) notesState.selected.delete(nid);
@@ -388,7 +390,8 @@ async function refreshList() {
   const empty = notesState.projectId
     ? 'Aucune note dans ce projet. Appuie sur + pour en écrire une.'
     : 'Aucune note. Appuie sur + pour commencer.';
-  let rows = notes.map((n) => noteRow(n, n.id === activeId));
+  // Une note de projet épinglée s'ouvre sur place : le retour ramène à Notes, pas au projet.
+  let rows = notes.map((n) => noteRow(n, n.id === activeId, projects.get(n.projectId), st.projectId ? undefined : `#/notes/${n.id}`));
   if (inProject.length) {
     const label = (text, count) => h('h2', { class: 'cat-head search-head' }, text, h('span', { class: 'count' }, String(count)));
     const own = notes.length - inProject.length;
@@ -571,8 +574,8 @@ function manageCategories(project) {
   paint();
 }
 
-// project : résultat de recherche venu d'un projet, dont on affiche alors le nom.
-function noteRow(note, active, project = null) {
+// project : note de projet affichée dans Notes (épinglée ou trouvée par la recherche), dont on montre alors le nom.
+function noteRow(note, active, project = null, href = noteHref(note)) {
   const excerpt = store.noteExcerpt(note);
   const s = store.noteStats(note);
   const selected = notesState?.selected.has(note.id);
@@ -585,7 +588,7 @@ function noteRow(note, active, project = null) {
     updateSelectBar();
   };
   const badges = chips(note).filter(Boolean);
-  return h('a', { class: `note-row ${active ? 'active' : ''} ${selected ? 'selected' : ''}`, href: noteHref(note), dataset: { id: note.id }, onclick },
+  return h('a', { class: `note-row ${active ? 'active' : ''} ${selected ? 'selected' : ''}`, href, dataset: { id: note.id }, onclick },
     h('span', { class: 'sel-box' }, icon('check')),
     h('div', { class: 'note-row-title' },
       note.pinned ? icon('pin', 'pin-mark') : null,
@@ -919,7 +922,9 @@ async function attachToProject(note) {
   }
   const pid = await choiceSheet({
     title: note.projectId ? 'Déplacer vers quel projet ?' : 'Rattacher à quel projet ?',
-    message: 'La note quittera la liste Notes et n’apparaîtra plus que dans ce projet.',
+    message: note.pinned
+      ? 'La note ira dans ce projet. Comme elle est épinglée, elle restera aussi dans Notes.'
+      : 'La note quittera la liste Notes et n’apparaîtra plus que dans ce projet.',
     options: projects.filter((p) => p.id !== note.projectId).map((p) => ({ key: p.id, label: p.name, iconEl: projectTile(p) })),
   });
   if (!pid) return;
