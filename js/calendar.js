@@ -33,17 +33,7 @@ const total = (sessions) => sessions.reduce((n, s) => n + s.minutes, 0);
 // L'horaire est facultatif : sans lui, start vaut '' et minutes est la durée prévue, ou 0.
 const timeRange = (s) => (s.start ? `${s.start} – ${toHM(toMin(s.start) + s.minutes)}` : '');
 const planned = (sessions) => (total(sessions) ? durationLabel(total(sessions)) : `${sessions.length} session${sessions.length > 1 ? 's' : ''}`);
-const isPast = (s) => {
-  const end = parseISO(s.date);
-  end.setMinutes(s.start ? toMin(s.start) + s.minutes : DAY_MIN); // sans horaire : passée une fois le jour fini
-  return end < new Date();
-};
-// Prochaine session de chaque tâche. Une session passée ne compte plus : la tâche est de nouveau à planifier.
-export function nextSessions(sessions) {
-  const next = new Map();
-  for (const s of sessions) if (!isPast(s)) for (const id of s.taskIds) if (!next.has(id)) next.set(id, s);
-  return next;
-}
+const isPast = store.isPastSession;
 const mondayOf = (iso) => addDays(iso, -((parseISO(iso).getDay() + 6) % 7));
 const firstOfMonth = (iso) => `${iso.slice(0, 7)}-01`;
 const shiftMonth = (iso, n) => { const d = parseISO(iso); return store.todayISO(new Date(d.getFullYear(), d.getMonth() + n, 1)); };
@@ -403,7 +393,7 @@ export async function renderCalendar(container, { filter, onFilter, header }) {
     ...days.map(dayEl));
 
   /* Tâches sans session à venir */
-  const inSession = nextSessions(sessions);
+  const inSession = await store.nextSessions();
   const closedIds = new Set(projectList.filter(store.isClosed).map((p) => p.id));
   const place = new Map(store.workProjects(projectList).map((p, i) => [p.id, i]));
   const at = (t) => place.get(t.projectId) ?? 1e9;
@@ -421,7 +411,7 @@ export async function renderCalendar(container, { filter, onFilter, header }) {
     const row = h('div', { class: 'cal-wait', dataset: { id: t.id }, draggable: 'true' },
       h('button', { class: 'cal-wait-main', type: 'button', title: 'Ouvrir la tâche', onclick: async () => { if (await taskSheet(t)) refresh(); } },
         h('span', { class: 'cal-wait-title' }, t.title || 'Sans titre'), dateChip(t)),
-      h('button', { class: 'btn cal-plan', type: 'button', 'aria-label': `Planifier : ${t.title}`, onclick: () => planTask(t, sessions) }, 'Planifier'));
+      h('button', { class: 'btn cal-plan', type: 'button', 'aria-label': `Planifier : ${t.title}`, onclick: () => planTask(t) }, 'Planifier'));
     draggable(row, 'task', t.id);
     return row;
   };
@@ -463,8 +453,8 @@ async function assign(taskId, sessionId) {
 
 // Sans glisser (téléphone) : on choisit parmi les prochaines sessions, ou on en crée une.
 // Renvoie true si la tâche a été planifiée.
-export async function planTask(task, sessions, fields = {}) {
-  const next = sessions.filter((s) => !isPast(s)).slice(0, 8);
+export async function planTask(task, fields = {}) {
+  const next = (await store.listSessions()).filter((s) => !isPast(s)).slice(0, 8);
   const defaults = { ...fields, taskIds: [task.id] };
   if (!next.length) return !!(await newSession(defaults));
   const key = await choiceSheet({

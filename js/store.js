@@ -300,9 +300,19 @@ export async function deleteProject(id) {
 
 export const TASK_STATUSES = [
   { key: 'todo', label: 'À faire' },
-  { key: 'doing', label: 'En cours' },
+  { key: 'planned', label: 'Planifiée' },
   { key: 'done', label: 'Fait' },
 ];
+
+// Seuls « todo » et « done » sont enregistrés sur la tâche. « planned » se déduit du Calendrier :
+// la tâche est dans une session à venir (next : voir nextSessions).
+export function taskStatus(task, next) {
+  if (task.status === 'done') return 'done';
+  return !task.milestone && next.has(task.id) ? 'planned' : 'todo';
+}
+
+// L'ancien statut « En cours » (doing), encore présent dans les données, se lit « À faire ».
+const readTask = (t) => (t.status === 'doing' ? { ...t, status: 'todo' } : t);
 
 // Date du jour au format AAAA-MM-JJ (heure locale).
 export function todayISO(d = new Date()) {
@@ -354,8 +364,8 @@ export async function addTask(fields) {
   changed('note', main.id);
   await syncNoteTasks(main);
   const task = await getTask(noteTaskId(block.id));
-  if (fields.status === 'doing' || fields.notes) {
-    Object.assign(task, { status: fields.status || 'todo', notes: fields.notes || '' });
+  if (fields.notes) {
+    task.notes = fields.notes;
     await saveTask(task);
   }
   return { task, note: 'linked' };
@@ -376,13 +386,13 @@ function taskPlace(blocks, msId, block) {
 
 export async function getTask(id) {
   const t = await db.get('tasks', id);
-  return t && !t.deleted ? t : null;
+  return t && !t.deleted ? readTask(t) : null;
 }
 
 // Tâches vivantes ; projectId : undefined = toutes, null = sans projet.
 export async function listTasks({ projectId } = {}) {
   const alive = new Set((await db.getAll('projects')).filter((p) => !p.deleted).map((p) => p.id));
-  let tasks = (await db.getAll('tasks')).filter((t) => !t.deleted);
+  let tasks = (await db.getAll('tasks')).filter((t) => !t.deleted).map(readTask);
   for (const t of tasks) if (t.projectId && !alive.has(t.projectId)) t.projectId = null;
   if (projectId !== undefined) tasks = tasks.filter((t) => (t.projectId || null) === projectId);
   return tasks.sort((a, b) => (a.order || 0) - (b.order || 0));
@@ -470,7 +480,7 @@ export async function syncNoteTasks(note) {
     const cur = await db.get('tasks', id);
     const ms = b.type === 'h1';
     const doneFlag = ms ? b.done : b.checked;
-    const status = doneFlag ? 'done' : (cur && !cur.deleted && cur.status === 'doing' ? 'doing' : 'todo');
+    const status = doneFlag ? 'done' : 'todo';
     const next = {
       ...(cur && !cur.deleted ? cur : { id, createdAt: Date.now(), order: order++, notes: '' }),
       title: ms ? `${msNum.get(b.id)}. ${b.text.trim()}` : b.text.trim(), status,
@@ -561,6 +571,20 @@ export async function deleteTask(id) {
 export async function listSessions() {
   return (await db.getAll('sessions')).filter((s) => !s.deleted)
     .sort((a, b) => a.date.localeCompare(b.date) || a.start.localeCompare(b.start) || (a.createdAt || 0) - (b.createdAt || 0));
+}
+
+// Passée à sa fin ; sans horaire, une fois le jour fini.
+export function isPastSession(s) {
+  const [y, m, d] = s.date.split('-').map(Number);
+  const [hh, mm] = (s.start || '24:00').split(':').map(Number);
+  return new Date(y, m - 1, d, hh, mm + (s.start ? s.minutes : 0)) < new Date();
+}
+
+// Prochaine session de chaque tâche. Une session passée ne compte plus : la tâche est de nouveau à planifier.
+export async function nextSessions() {
+  const next = new Map();
+  for (const s of await listSessions()) if (!isPastSession(s)) for (const id of s.taskIds) if (!next.has(id)) next.set(id, s);
+  return next;
 }
 
 export async function getSession(id) {

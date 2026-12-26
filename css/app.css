@@ -627,7 +627,6 @@ a.card:hover, .project-card:hover { border-color: var(--line-2); background: #12
 .task-card .date-chip.today { background: rgba(229, 184, 75, 0.12); }
 .date-chip.today { color: var(--today); background: rgba(229, 184, 75, 0.12); }
 .date-chip.soon { color: var(--text); }
-.doing-chip { color: #9fc3ff; background: rgba(120, 160, 255, 0.12); }
 .btn.task-start { flex: none; margin-left: auto; height: 32px; padding: 0 10px; border-radius: 10px; font-size: 13px; position: relative; }
 .btn.task-start::before { content: ''; position: absolute; inset: -6px; } /* zone de toucher plus grande que le bouton */
 .segmented { display: flex; background: var(--bg); border: 1px solid var(--line-2); border-radius: 12px; padding: 3px; gap: 3px; }
