@@ -619,6 +619,8 @@ a.card:hover, .project-card:hover { border-color: var(--line-2); background: #12
 .task-card .date-chip, .task-card .project-chip { background: none; padding-left: 0; }
 .task-card .date-chip:is(.late, .today) { padding-left: 8px; }
 .due-sign { font-weight: 700; }
+/* Le texte réservé aux lecteurs d'écran reste dans sa pastille : sinon il allonge la page. */
+.date-chip, .ms-date-chip, .check-date, .due-flag, .late-count { position: relative; }
 .ms-date-chip .due-sign { margin-right: 4px; }
 .date-chip.late { color: var(--late); background: rgba(240, 128, 111, 0.12); }
 .task-card .date-chip.late { background: rgba(240, 128, 111, 0.12); }
@@ -876,11 +878,11 @@ button.state-chip { cursor: pointer; }
 }
 
 /* Onglet Tâches : à faire, en cours, en retard ; tâches d'un projet dans Projets */
-.proj-head { display: flex; align-items: center; gap: 9px; min-height: 30px; padding: 0 4px; font-size: 14px; font-weight: 600; color: var(--text); text-decoration: none; }
-.proj-head span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.proj-head:not(:first-child) { margin-top: 12px; }
-.proj-head.plain { color: var(--muted); }
-a.proj-head:hover span:last-child { text-decoration: underline; text-underline-offset: 3px; }
+.proj-head { display: flex; align-items: center; gap: 2px; }
+.proj-head:not(:first-child) { margin-top: 6px; }
+.proj-head .cal-fold { flex: 1; min-width: 0; padding: 0 6px 0 4px; }
+.proj-open { flex: none; width: 34px; height: 38px; border-radius: 8px; }
+.proj-open .icon { width: 14px; height: 14px; transform: rotate(180deg); }
 .col-late .col-head h2 { color: var(--late); }
 .quick-date select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; font-size: 16px; }
 .quick-project-name { max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
@@ -915,6 +917,7 @@ a.proj-head:hover span:last-child { text-decoration: underline; text-underline-o
 
 /* ---------- 1.4 : Calendrier des sessions de travail ---------- */
 .cal-page { max-width: 1400px; }
+body[data-view='calendar'] .main { scrollbar-gutter: stable; } /* une semaine vide ne décale pas la page */
 .cal-layout { display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: 28px; align-items: start; }
 .cal-side { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .cal-side .panel { padding: 16px; }
@@ -925,6 +928,8 @@ a.proj-head:hover span:last-child { text-decoration: underline; text-underline-o
 .cal-nav .icon { width: 16px; height: 16px; }
 .cal-nav.next .icon { transform: rotate(180deg); }
 .cal-month-head h2, .cal-week-head h2, .cal-total { white-space: nowrap; }
+.cal-week-title { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; }
+.cal-week-title > * { overflow: hidden; text-overflow: ellipsis; }
 .cal-month-head { min-height: 34px; }
 .cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); row-gap: 2px; }
 .cal-weekdays { margin: 10px 0 4px; font-size: 12px; color: var(--muted); text-align: center; }
@@ -946,7 +951,7 @@ a.proj-head:hover span:last-child { text-decoration: underline; text-underline-o
 .cal-due.late { border-color: var(--late); background: var(--late); }
 
 .cal-week-head { min-height: 44px; margin-bottom: 4px; }
-.cal-total { flex: 1; font-size: 15px; }
+.cal-total { font-size: 15px; }
 .cal-day { padding: 8px 10px 12px; border-top: 1px solid var(--line); }
 .cal-day.over { background: var(--panel-2); }
 .cal-day-head { min-height: 36px; }
@@ -1038,6 +1043,7 @@ a.proj-head:hover span:last-child { text-decoration: underline; text-underline-o
   .cal-side .panel { padding: 12px; }
   .cal-month { order: 1; }
   .cal-week { order: 2; }
+  .cal-week-title { flex-direction: column; gap: 0; }
   .cal-waiting { order: 3; }
   .cal-day:not(.selected), .cal-past { display: none; }
   .cal-day { padding: 8px 0 4px; }
@@ -1057,4 +1063,3 @@ a.proj-head:hover span:last-child { text-decoration: underline; text-underline-o
 .how summary { cursor: pointer; color: var(--muted); padding: 6px 0; }
 .how[open] summary { margin-bottom: 6px; }
 .search-head { justify-content: flex-start; gap: 8px; margin: 10px 0 2px; padding: 4px 14px; }
-.today-head { color: var(--today); }

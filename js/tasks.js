@@ -85,7 +85,7 @@ export async function toggleDone(task, onChange) {
   onChange?.();
 }
 
-function taskCard(task, projects, { onChange, showProject = true, draggable = false, statusChip = false, dated = true } = {}) {
+function taskCard(task, projects, { onChange, showProject = true, draggable = false, statusChip = false } = {}) {
   const project = task.projectId ? projects.get(task.projectId) : null;
   const done = task.status === 'done';
   const toggle = (e) => { e.stopPropagation(); toggleDone(task, onChange); };
@@ -115,7 +115,7 @@ function taskCard(task, projects, { onChange, showProject = true, draggable = fa
       task.status === 'doing' && (!draggable || statusChip) ? h('span', { class: 'chip doing-chip' }, 'En cours') : null,
       showProject && project ? h('span', { class: 'chip project-chip' }, tile(project, 'mini'), project.name) : null,
       task.milestone ? h('span', { class: 'chip', title: 'Jalon' }, '◆ Jalon') : null,
-      dated ? dateChip(task) : null,
+      dateChip(task),
       task.notes ? h('span', { class: 'chip', title: 'Description' }, icon('text')) : null,
       task.noteId && !task.mainNote ? h('span', { class: 'chip', title: 'Case à cocher d’une note' }, icon('notes')) : null,
       draggable && task.status === 'todo' ? h('button', { class: 'btn task-start', type: 'button', 'aria-label': `Commencer : ${task.title}`, onclick: begin }, 'Commencer') : null,
@@ -417,6 +417,22 @@ const ALL_COLUMNS = [
   { key: 'late', label: 'En retard', has: isLate },
 ];
 
+// Repli d'un projet, propre à chaque colonne et gardé sur l'appareil.
+const allFoldKey = (col, projectId) => `all:${col}:${projectId}`;
+
+function projectHead(project, count, closed, foldKey, refresh) {
+  const toggle = async () => {
+    toggleKey(foldKey);
+    await refresh();
+    document.querySelector(`[data-fold="${foldKey}"]`)?.focus({ preventScroll: true });
+  };
+  return h('div', { class: 'proj-head' },
+    h('button', { class: `cal-fold ${closed ? 'closed' : ''}`, type: 'button', 'aria-expanded': String(!closed), title: closed ? 'Déplier' : 'Replier', dataset: { fold: foldKey }, onclick: toggle },
+      h('span', { class: 'cat-chev' }, icon('down')), project ? tile(project) : null,
+      h('span', { class: 'cal-fold-name' }, project?.name || 'Sans projet'), h('span', { class: 'count' }, String(count))),
+    project ? h('a', { class: 'icon-btn proj-open', href: `#/projects/${project.id}/taches`, title: 'Ouvrir les tâches du projet', 'aria-label': `Ouvrir les tâches de ${project.name}` }, icon('back')) : null);
+}
+
 export async function renderAllTasks(container, { header }) {
   const refresh = () => renderAllTasks(container, { header });
   const everyProject = await store.listProjects();
@@ -443,29 +459,33 @@ export async function renderAllTasks(container, { header }) {
     },
   }, c.label, h('span', { class: 'count' }, count(c)))));
 
+  const folded = readFold();
   const board = h('div', { class: 'board all-board' }, ...ALL_COLUMNS.map((c) => {
-    // Ce qui est dû aujourd'hui passe en tête, tous projets confondus ; le reste suit par projet.
-    const isToday = (t) => dueState(t) === 'today';
-    const inCol = tasks.filter((t) => c.has(t) && !isToday(t)).sort(byProject);
-    const forToday = tasks.filter((t) => c.has(t) && isToday(t)).sort(byProject);
-    const todayCards = forToday.length ? [h('h3', { class: 'proj-head today-head' }, 'Aujourd’hui', h('span', { class: 'count' }, String(forToday.length))),
-      ...forToday.map((t) => taskCard(t, projects, { onChange: refresh, showProject: true, draggable: true, dated: false }))] : [];
-    // Le nom du projet une seule fois, au-dessus de ses tâches.
-    const cards = inCol.flatMap((t, i) => {
-      const el = taskCard(t, projects, { onChange: refresh, showProject: false, draggable: true, statusChip: c.key === 'late' });
-      if (i && (inCol[i - 1].projectId || null) === (t.projectId || null)) return [el];
-      const p = projects.get(t.projectId);
-      return [p
-        ? h('a', { class: 'proj-head', href: `#/projects/${p.id}/taches`, title: 'Ouvrir les tâches du projet' }, tile(p), h('span', {}, p.name))
-        : h('div', { class: 'proj-head plain' }, h('span', {}, 'Sans projet')), el];
+    const inCol = tasks.filter(c.has).sort(byProject);
+    // Le nom du projet une seule fois, au-dessus de ses tâches ; le toucher les replie.
+    const byKey = new Map();
+    for (const t of inCol) {
+      const key = t.projectId || 'none';
+      if (!byKey.has(key)) byKey.set(key, []);
+      byKey.get(key).push(t);
+    }
+    const cards = [...byKey].flatMap(([key, group]) => {
+      const closed = folded.has(allFoldKey(c.key, key));
+      return [projectHead(projects.get(key), group.length, closed, allFoldKey(c.key, key), refresh),
+        ...(closed ? [] : group.map((t) => taskCard(t, projects, { onChange: refresh, showProject: false, draggable: true, statusChip: c.key === 'late' })))];
     });
     const col = h('section', { class: `col col-${c.key} ${c.key === allCol ? 'show' : ''}`, dataset: { key: c.key } },
       h('div', { class: 'col-head' }, h('h2', {}, c.label), h('span', { class: 'count' }, count(c))),
-      cards.length || c.key !== 'late' ? h('div', { class: 'col-list' }, ...todayCards, ...cards) : h('p', { class: 'muted small' }, 'Rien en retard.'),
+      cards.length || c.key !== 'late' ? h('div', { class: 'col-list' }, ...cards) : h('p', { class: 'muted small' }, 'Rien en retard.'),
       c.key === 'late' ? null : quickAdd(`all:${c.key}`, {
         label: `Ajouter une tâche dans ${c.label}`,
         projects: list,
-        onAdd: async (fields) => { await addTask({ ...fields, status: c.key }); await refresh(); },
+        onAdd: async (fields) => {
+          const key = allFoldKey(c.key, fields.projectId || 'none');
+          if (readFold().has(key)) toggleKey(key); // la tâche ajoutée doit se voir
+          await addTask({ ...fields, status: c.key });
+          await refresh();
+        },
       }));
     col.addEventListener('dragover', (e) => { e.preventDefault(); col.classList.add('over'); });
     col.addEventListener('dragleave', (e) => { if (!col.contains(e.relatedTarget)) col.classList.remove('over'); });
