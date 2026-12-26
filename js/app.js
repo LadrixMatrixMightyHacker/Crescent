@@ -1,5 +1,5 @@
 // Crescent : structure de l'application, navigation et écrans.
-import { h, icon, longDate, shortDate, formatSize, debounce, toast, choiceSheet, confirmSheet, passwordSheet, openMenu, medal } from './util.js';
+import { h, icon, longDate, shortDate, formatSize, debounce, toast, choiceSheet, confirmSheet, passwordSheet, openMenu, medal, moonPhase } from './util.js';
 import { exportNotes, exportEverything, FORMATS, restoreBackup, lastBackup } from './export.js';
 import * as store from './store.js';
 import * as lock from './lock.js';
@@ -10,7 +10,7 @@ import * as archive from './archive.js';
 import { renderBoard, renderAllTasks, taskSheet, progressBar, isEntering } from './tasks.js';
 import { renderCalendar, newSession, isDraggingSession } from './calendar.js';
 
-export const APP_VERSION = '1.4.1';
+export const APP_VERSION = '1.5.0';
 
 const NAV = [
   { name: 'notes', label: 'Notes', icon: 'notes' },
@@ -58,7 +58,7 @@ const tabbar = h('nav', { class: 'tabbar' },
     icon(item.icon), h('span', {}, item.label))),
 );
 
-const fab = h('button', { class: 'fab', 'aria-label': 'Nouveau', onclick: () => (view?.startsWith('calendar') ? newSession() : view?.startsWith('tasks') ? newTaskFromFab() : newNote()) }, icon('plus'));
+const fab = h('button', { class: 'fab', 'aria-label': 'Nouveau', onclick: () => (view?.startsWith('calendar') ? newSession() : view?.startsWith('tasks') ? newTaskFromFab() : view === 'projects' ? createProjectFlow() : newNote()) }, icon('plus'));
 
 async function newTaskFromFab() {
   const { id: hashId, projectId } = parseHash();
@@ -154,7 +154,7 @@ function pageHeader(titleText, sub, actions = []) {
 }
 
 function searchBox(onInput, value = '') {
-  const input = h('input', { type: 'search', class: 'search-input', placeholder: 'Rechercher…', 'aria-label': 'Rechercher', value });
+  const input = h('input', { type: 'search', class: 'search-input', placeholder: 'Rechercher', 'aria-label': 'Rechercher', value });
   input.addEventListener('input', () => onInput(input.value));
   return h('label', { class: 'search' }, icon('search'), input, h('kbd', { class: 'kbd' }, isMac() ? '⌘K' : 'Ctrl K'));
 }
@@ -302,7 +302,7 @@ async function renderNoteSpace({ id, project = null }) {
         h('button', { class: 'icon-btn', 'aria-label': 'Modifier le projet', title: 'Nom, couleur et icône', onclick: () => editProject(project) }, icon('edit')),
         h('button', { class: 'icon-btn', 'aria-label': 'Plus d’actions sur le projet', title: 'Plus d’actions', onclick: (e) => projectMenu(e.currentTarget, project) }, icon('more')),
         h('button', { class: 'icon-btn', 'aria-label': 'Sélectionner des notes', title: 'Sélectionner (exporter ou supprimer)', onclick: () => setSelecting(true) }, icon('select')),
-        h('button', { class: 'icon-btn', 'aria-label': 'Nouvelle note dans ce projet', title: 'Nouvelle note dans ce projet', onclick: () => newNote({ projectId: project.id }) }, icon('plus')),
+        h('button', { class: 'icon-btn fab-twin', 'aria-label': 'Nouvelle note dans ce projet', title: 'Nouvelle note dans ce projet', onclick: () => newNote({ projectId: project.id }) }, icon('plus')),
       ),
     );
   } else {
@@ -314,7 +314,7 @@ async function renderNoteSpace({ id, project = null }) {
       h('div', { class: 'list-actions' },
         h('a', { class: 'icon-btn narrow-only', href: '#/settings', 'aria-label': 'Réglages' }, icon('gear')),
         h('button', { class: 'icon-btn', 'aria-label': 'Sélectionner des notes', title: 'Sélectionner (exporter ou supprimer)', onclick: () => setSelecting(true) }, icon('select')),
-        h('button', { class: 'icon-btn', 'aria-label': 'Nouvelle note', title: 'Nouvelle note', onclick: () => newNote() }, icon('plus')),
+        h('button', { class: 'icon-btn fab-twin', 'aria-label': 'Nouvelle note', title: 'Nouvelle note', onclick: () => newNote() }, icon('plus')),
       ),
     );
   }
@@ -409,7 +409,7 @@ async function backupReminder() {
   const saved = await lastBackup();
   if (notes.length < 3 || Date.now() - saved < 30 * 86400000) return null;
   return h('a', { class: 'backup-reminder', href: '#/settings' }, icon('export'),
-    h('span', {}, saved ? 'Dernière sauvegarde il y a plus d’un mois.' : 'Pas encore de sauvegarde.'),
+    h('span', {}, saved ? 'Dernière sauvegarde il y a plus d’un mois' : 'Pas encore de sauvegarde'),
     h('strong', {}, 'Sauvegarder'));
 }
 
@@ -715,7 +715,7 @@ async function renderProjects() {
     h('div', { class: 'project-card-text' },
       h('h3', {}, p.name),
       h('p', { class: 'muted small' }, `${counts.get(p.id) || 0} note${(counts.get(p.id) || 0) > 1 ? 's' : ''} · ${shortDate(p.updatedAt)}`),
-      projectProgress(p, allTasks.filter((t) => t.projectId === p.id)),
+      projectProgress(allTasks.filter((t) => t.projectId === p.id)),
     ),
     priorityStar(p),
   );
@@ -734,7 +734,7 @@ async function renderProjects() {
   };
   main.replaceChildren(h('div', { class: 'page' },
     pageHeader('Projets', `${projects.length} projet${projects.length > 1 ? 's' : ''}`, [
-      h('button', { class: 'btn btn-primary', onclick: createProjectFlow }, icon('plus'), h('span', { class: 'wide-inline' }, 'Nouveau projet')),
+      h('button', { class: 'btn btn-primary wide-only', onclick: createProjectFlow }, icon('plus'), 'Nouveau projet'),
     ]),
     projects.length
       ? h('div', { class: 'state-sections' }, ...store.projectsByState(projects).map(section))
@@ -955,10 +955,10 @@ async function renderSidebarProjects() {
       : [h('p', { class: 'muted small' }, 'Transforme une note en projet depuis son menu ⋯, ou crée-en un dans Projets.')]));
 }
 
-function projectProgress(project, tasks) {
+function projectProgress(tasks) {
   const pr = store.progress(tasks);
   if (!pr) return h('p', { class: 'muted small' }, 'Aucune tâche');
-  return h('div', { class: 'progress-line' }, progressBar(pr.pct, project), h('span', { class: 'muted small' }, `${pr.pct} % · ${pr.done}/${pr.total}`));
+  return h('div', { class: 'moon-line' }, moonPhase(pr.pct), h('span', { class: 'muted small' }, `${pr.pct} % · ${pr.done}/${pr.total}`));
 }
 
 /* ---------- Tâches ---------- */
