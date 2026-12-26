@@ -1,9 +1,9 @@
 // Éditeur de note : titre, paragraphes, cases à cocher, photos et fichiers.
-import { h, icon, debounce, formatSize, fullDate, compressImage, toast, confirmSheet, openViewer, openMenu, choiceSheet, passwordSheet, closeOutside } from './util.js';
+import { h, icon, debounce, formatSize, fullDate, compressImage, toast, confirmSheet, openViewer, openMenu, choiceSheet, passwordSheet, closeOutside, openDialog } from './util.js';
 import * as store from './store.js';
 import * as lock from './lock.js';
 import { copyNote, exportNotes, FORMATS, hasStructure, textToBlocks, numbering, piecesToText, piecesToHTML, piecesFromHTML } from './export.js';
-import { rangeLabel } from './tasks.js';
+import { rangeLabel, dueSign } from './tasks.js';
 
 const MAX_SYNC_SIZE = 50 * 1024 * 1024; // limite par fichier de l'offre gratuite de synchro
 
@@ -526,8 +526,10 @@ export function createEditor(note, { onBack, onDeleted, onChangeProject, onToPro
     if (set) {
       label = rangeLabel(start, due);
     }
-    btn.classList.toggle('late', !!(open && due && due < store.todayISO()));
-    btn.replaceChildren(ms ? h('span', { class: 'ms-diamond' }, '◆') : icon('today'), ...(label ? [h('span', {}, label)] : ms ? [h('span', {}, 'Jalon')] : []));
+    const late = !!(open && due && due < store.todayISO());
+    btn.classList.toggle('late', late);
+    const sign = late ? dueSign('late') : [];
+    btn.replaceChildren(...(ms ? [h('span', { class: 'ms-diamond' }, '◆'), ...sign] : late ? sign : [icon('today')]), ...(label ? [h('span', {}, label)] : ms ? [h('span', {}, 'Jalon')] : []));
   }
 
   function editDates(b, btn) {
@@ -571,7 +573,7 @@ export function createEditor(note, { onBack, onDeleted, onChangeProject, onToPro
       )),
     );
     closeOutside(overlay, close);
-    document.body.append(overlay);
+    openDialog(overlay, close);
     (b.start ? due : start).focus();
   }
 
@@ -609,7 +611,7 @@ export function createEditor(note, { onBack, onDeleted, onChangeProject, onToPro
       )),
     );
     closeOutside(overlay, close);
-    document.body.append(overlay);
+    openDialog(overlay, close);
     if (!dates.auto) due.focus();
   }
 

@@ -217,10 +217,16 @@ export async function promoteProject(id) {
   while (to >= 0 && projectState(list[to]).key !== key) to -= 1;
   if (to < 0) to = i - 1;
   list.splice(to, 0, ...list.splice(i, 1));
-  for (let k = 0; k < list.length; k++) {
-    if (list[k].rank !== k + 1) { list[k].rank = k + 1; await saveProject(list[k]); }
-  }
+  await setRanking(list.map((p) => p.id));
   return to;
+}
+
+// Enregistre un classement complet (sert aussi à annuler un changement).
+export async function setRanking(ids) {
+  for (const [k, id] of ids.entries()) {
+    const p = await getProject(id);
+    if (p && p.rank !== k + 1) { p.rank = k + 1; await saveProject(p); }
+  }
 }
 
 export const PROJECT_STATES = [
@@ -234,6 +240,14 @@ export const PROJECT_STATES = [
 // Les projets créés avant les états sont considérés « En cours ».
 export function projectState(project) {
   return PROJECT_STATES.find((s) => s.key === (project?.state || 'encours')) || PROJECT_STATES[1];
+}
+
+// Un projet terminé ou abandonné ne compte plus dans les listes de travail ; un projet en pause passe après les autres.
+export const isClosed = (project) => ['termine', 'abandonne'].includes(projectState(project).key);
+export function workProjects(projects) {
+  const open = projects.filter((p) => !isClosed(p));
+  const paused = (p) => projectState(p).key === 'pause';
+  return [...open.filter((p) => !paused(p)), ...open.filter(paused)];
 }
 
 // Ordre des sections de l'onglet Projets : ce qui demande de l'attention d'abord.
