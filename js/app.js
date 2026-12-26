@@ -10,7 +10,7 @@ import * as archive from './archive.js';
 import { renderBoard, renderAllTasks, taskSheet, progressBar, isEntering, dueState, dayLabel } from './tasks.js';
 import { renderCalendar, newSession, isDraggingSession } from './calendar.js';
 
-export const APP_VERSION = '1.6.2';
+export const APP_VERSION = '1.6.3';
 
 const NAV = [
   { name: 'notes', label: 'Notes', icon: 'notes' },
@@ -1270,9 +1270,18 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     location.reload();
   });
   navigator.serviceWorker.register('sw.js').then((reg) => {
+    // Rien en cours : recharger ne fait perdre ni saisie, ni fenêtre ouverte.
+    const isIdle = () => !editor?.isDirty() && !isDialogOpen() && !isEntering() && !notesState?.selecting
+      && !document.querySelector('.quick.open') && !document.activeElement?.matches('input, textarea, select, [contenteditable="true"]');
+    let shownAt = Date.now(); // dernier retour sur l'application
+    let ready = null; // nouvelle version prête, pas encore en service
+    const apply = () => ready?.postMessage('skipWaiting');
     const offer = (worker) => {
+      ready = worker;
+      // À l'ouverture ou en arrière-plan, la mise à jour se fait seule ; sinon on la propose.
+      if (isIdle() && (document.hidden || Date.now() - shownAt < 10000)) { apply(); return; }
       toast('Une nouvelle version de Crescent est prête.', {
-        action: 'Mettre à jour', duration: 0, onAction: () => worker.postMessage('skipWaiting'),
+        action: 'Mettre à jour', duration: 0, onAction: apply,
       });
     };
     if (reg.waiting && navigator.serviceWorker.controller) offer(reg.waiting);
@@ -1283,7 +1292,12 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       });
     });
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible' && navigator.onLine) reg.update().catch(() => {});
+      if (document.hidden) {
+        if (isIdle()) apply();
+        return;
+      }
+      shownAt = Date.now();
+      if (navigator.onLine) reg.update().catch(() => {});
     });
   }).catch((err) => console.warn('Service worker non enregistré', err));
 }

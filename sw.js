@@ -1,6 +1,6 @@
 // Service worker : garde une copie de l'application sur l'appareil
 // pour qu'elle s'ouvre sans réseau.
-const VERSION = 'crescent-v1.6.2';
+const VERSION = 'crescent-v1.6.3';
 const FILES = [
   './',
   './index.html',
@@ -28,7 +28,9 @@ const FILES = [
 ];
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(VERSION).then((cache) => cache.addAll(FILES)));
+  // « reload » : prendre les fichiers sur le site, jamais dans la mémoire du navigateur.
+  // Sinon une version publiée peu après une autre s'installe avec d'anciens fichiers, et les garde.
+  event.waitUntil(caches.open(VERSION).then((cache) => cache.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))));
 });
 
 self.addEventListener('activate', (event) => {
