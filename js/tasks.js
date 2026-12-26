@@ -2,6 +2,7 @@
 import { h, icon, toast, confirmSheet, closeOutside, openDialog, setPressed, isOpenKey } from './util.js';
 import * as store from './store.js';
 import { projectIconSVG } from './projicons.js';
+import { nextSessions, planTask, unplanTask } from './calendar.js';
 
 const STATUS = store.TASK_STATUSES;
 
@@ -85,7 +86,8 @@ export async function toggleDone(task, onChange) {
   onChange?.();
 }
 
-function taskCard(task, projects, { onChange, showProject = true, draggable = false, statusChip = false } = {}) {
+function taskCard(task, projects, { onChange, showProject = true, draggable = false, statusChip = false, session = null, onPlan = null } = {}) {
+  // onPlan (onglet Tâches) : le bouton de la carte affecte à une session au lieu de commencer la tâche.
   const project = task.projectId ? projects.get(task.projectId) : null;
   const done = task.status === 'done';
   const toggle = (e) => { e.stopPropagation(); toggleDone(task, onChange); };
@@ -116,9 +118,11 @@ function taskCard(task, projects, { onChange, showProject = true, draggable = fa
       showProject && project ? h('span', { class: 'chip project-chip' }, tile(project, 'mini'), project.name) : null,
       task.milestone ? h('span', { class: 'chip', title: 'Jalon' }, '◆ Jalon') : null,
       dateChip(task),
+      session ? h('span', { class: 'chip session-chip', title: 'Prochaine session' }, icon('clock'), h('span', { class: 'sr-only' }, 'Session : '), `${dayLabel(session.date)}${session.start ? ` à ${session.start}` : ''}`) : null,
       task.notes ? h('span', { class: 'chip', title: 'Description' }, icon('text')) : null,
       task.noteId && !task.mainNote ? h('span', { class: 'chip', title: 'Case à cocher d’une note' }, icon('notes')) : null,
-      draggable && task.status === 'todo' ? h('button', { class: 'btn task-start', type: 'button', 'aria-label': `Commencer : ${task.title}`, onclick: begin }, 'Commencer') : null,
+      onPlan && !session ? h('button', { class: 'btn task-start', type: 'button', 'aria-label': `Planifier : ${task.title}`, onclick: (e) => { e.stopPropagation(); onPlan(task); } }, 'Planifier') : null,
+      draggable && !onPlan && task.status === 'todo' ? h('button', { class: 'btn task-start', type: 'button', 'aria-label': `Commencer : ${task.title}`, onclick: begin }, 'Commencer') : null,
     ),
   ),
   );
@@ -135,9 +139,10 @@ function taskCard(task, projects, { onChange, showProject = true, draggable = fa
 
 // Ajoute une tâche ; dans un projet, elle va aussi dans la note principale.
 async function addTask(fields) {
-  const { note } = await store.addTask(fields);
+  const { task, note } = await store.addTask(fields);
   if (note === 'locked') toast('Tâche ajoutée, mais pas dans la note principale : elle est verrouillée.', { duration: 5000 });
   if (note === 'none') toast('Tâche ajoutée. Ce projet n’a pas de note principale où l’écrire.', { duration: 5000 });
+  return task;
 }
 
 // Une case de la note principale peut avoir sa propre catégorie ; ailleurs, elle suit sa note.
@@ -407,13 +412,14 @@ export async function renderBoard(container, { project, header }) {
   );
 }
 
-/* ---------- Toutes les tâches (onglet Tâches) : à faire, en cours, en retard ---------- */
+/* ---------- Toutes les tâches (onglet Tâches) : à faire, planifiée, en retard ---------- */
 
 let allCol = 'todo'; // colonne affichée sur téléphone
 const isLate = (t) => dueState(t) === 'late';
+// « Planifiée » se lit dans le Calendrier : la tâche est dans une session à venir (next : prochaine session par tâche).
 const ALL_COLUMNS = [
-  { key: 'todo', label: 'À faire', has: (t) => t.status === 'todo' && !isLate(t) },
-  { key: 'doing', label: 'En cours', has: (t) => t.status === 'doing' && !isLate(t) },
+  { key: 'todo', label: 'À faire', has: (t, next) => !next.has(t.id) && !isLate(t) },
+  { key: 'planned', label: 'Planifiée', has: (t, next) => next.has(t.id) && !isLate(t) },
   { key: 'late', label: 'En retard', has: isLate },
 ];
 
@@ -439,6 +445,12 @@ export async function renderAllTasks(container, { header }) {
   const list = store.workProjects(everyProject); // sans les projets terminés ou abandonnés, ceux en pause à la fin
   const projects = new Map(list.map((p) => [p.id, p]));
   const all = await store.listTasks();
+  const next = nextSessions(await store.listSessions());
+  const plan = async (t) => {
+    const planned = await planTask(t, await store.listSessions(), { date: store.todayISO(), projectId: t.projectId });
+    refresh();
+    return planned;
+  };
   const tasks = all.filter((t) => !t.milestone && t.status !== 'done' && (!t.projectId || projects.has(t.projectId)));
 
   // Les tâches d'un même projet se suivent (ordre du classement), et dans un projet celles d'un même jalon.
@@ -449,7 +461,8 @@ export async function renderAllTasks(container, { header }) {
   const byProject = (a, b) => cmp(at(place, a.projectId), at(place, b.projectId))
     || cmp(at(msPlace, a.milestoneId), at(msPlace, b.milestoneId)) || sortTasks(a, b);
 
-  const count = (c) => String(tasks.filter(c.has).length);
+  const inColumn = (c) => tasks.filter((t) => c.has(t, next));
+  const count = (c) => String(inColumn(c).length);
   const tabs = h('div', { class: 'board-tabs segmented' }, ...ALL_COLUMNS.map((c) => h('button', {
     class: `tab-${c.key}${c.key === allCol ? ' active' : ''}${c.key === 'late' && tasks.some(isLate) ? ' has-late' : ''}`, 'aria-pressed': String(c.key === allCol), dataset: { key: c.key },
     onclick: () => {
@@ -461,7 +474,7 @@ export async function renderAllTasks(container, { header }) {
 
   const folded = readFold();
   const board = h('div', { class: 'board all-board' }, ...ALL_COLUMNS.map((c) => {
-    const inCol = tasks.filter(c.has).sort(byProject);
+    const inCol = inColumn(c).sort(byProject);
     // Le nom du projet une seule fois, au-dessus de ses tâches ; le toucher les replie.
     const byKey = new Map();
     for (const t of inCol) {
@@ -472,7 +485,7 @@ export async function renderAllTasks(container, { header }) {
     const cards = [...byKey].flatMap(([key, group]) => {
       const closed = folded.has(allFoldKey(c.key, key));
       return [projectHead(projects.get(key), group.length, closed, allFoldKey(c.key, key), refresh),
-        ...(closed ? [] : group.map((t) => taskCard(t, projects, { onChange: refresh, showProject: false, draggable: true, statusChip: c.key === 'late' })))];
+        ...(closed ? [] : group.map((t) => taskCard(t, projects, { onChange: refresh, showProject: false, draggable: true, statusChip: true, session: next.get(t.id), onPlan: plan })))];
     });
     const col = h('section', { class: `col col-${c.key} ${c.key === allCol ? 'show' : ''}`, dataset: { key: c.key } },
       h('div', { class: 'col-head' }, h('h2', {}, c.label), h('span', { class: 'count' }, count(c))),
@@ -483,8 +496,9 @@ export async function renderAllTasks(container, { header }) {
         onAdd: async (fields) => {
           const key = allFoldKey(c.key, fields.projectId || 'none');
           if (readFold().has(key)) toggleKey(key); // la tâche ajoutée doit se voir
-          await addTask({ ...fields, status: c.key });
+          const task = await addTask(fields);
           await refresh();
+          if (c.key === 'planned' && !await plan(task)) toast('Tâche ajoutée dans « À faire », sans session.');
         },
       }));
     col.addEventListener('dragover', (e) => { e.preventDefault(); col.classList.add('over'); });
@@ -493,13 +507,11 @@ export async function renderAllTasks(container, { header }) {
       e.preventDefault();
       col.classList.remove('over');
       const t = await store.getTask(e.dataTransfer.getData('text/plain'));
-      if (!t || c.has(t)) return;
+      if (!t || c.has(t, next)) return;
       if (c.key === 'late') { toast('Une tâche passe en retard toute seule quand son échéance est dépassée.'); return; }
-      if (isLate(t)) toast('Elle reste en retard tant que son échéance est passée : ouvre-la pour changer la date.', { duration: 5000 });
-      if (t.status === c.key) return;
-      t.status = c.key;
-      await store.saveTask(t);
-      refresh();
+      if (isLate(t) && (c.key === 'todo' || next.has(t.id))) { toast('Elle reste en retard tant que son échéance est passée : ouvre-la pour changer la date.', { duration: 5000 }); return; }
+      if (c.key === 'planned') await plan(t);
+      else await unplanTask(t, refresh);
     });
     return col;
   }));

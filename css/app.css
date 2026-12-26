@@ -616,7 +616,7 @@ a.card:hover, .project-card:hover { border-color: var(--line-2); background: #12
 .task-meta .chip { font-size: 12px; }
 .task-meta .chip .icon { width: 13px; height: 13px; }
 /* Une date normale est du texte ; seules les dates qui pressent ont un fond. */
-.task-card .date-chip, .task-card .project-chip { background: none; padding-left: 0; }
+.task-card .date-chip, .task-card .project-chip, .task-card .session-chip { background: none; padding-left: 0; }
 .task-card .date-chip:is(.late, .today) { padding-left: 8px; }
 .due-sign { font-weight: 700; }
 /* Le texte réservé aux lecteurs d'écran reste dans sa pastille : sinon il allonge la page. */
@@ -877,7 +877,7 @@ button.state-chip { cursor: pointer; }
   body[data-view='tasks']:has(.quick.open) .fab { display: none; }
 }
 
-/* Onglet Tâches : à faire, en cours, en retard ; tâches d'un projet dans Projets */
+/* Onglet Tâches : à faire, planifiée, en retard ; tâches d'un projet dans Projets */
 .proj-head { display: flex; align-items: center; gap: 2px; }
 .proj-head:not(:first-child) { margin-top: 6px; }
 .proj-head .cal-fold { flex: 1; min-width: 0; padding: 0 6px 0 4px; }

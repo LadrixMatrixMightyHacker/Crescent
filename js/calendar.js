@@ -38,6 +38,12 @@ const isPast = (s) => {
   end.setMinutes(s.start ? toMin(s.start) + s.minutes : DAY_MIN); // sans horaire : passée une fois le jour fini
   return end < new Date();
 };
+// Prochaine session de chaque tâche. Une session passée ne compte plus : la tâche est de nouveau à planifier.
+export function nextSessions(sessions) {
+  const next = new Map();
+  for (const s of sessions) if (!isPast(s)) for (const id of s.taskIds) if (!next.has(id)) next.set(id, s);
+  return next;
+}
 const mondayOf = (iso) => addDays(iso, -((parseISO(iso).getDay() + 6) % 7));
 const firstOfMonth = (iso) => `${iso.slice(0, 7)}-01`;
 const shiftMonth = (iso, n) => { const d = parseISO(iso); return store.todayISO(new Date(d.getFullYear(), d.getMonth() + n, 1)); };
@@ -397,7 +403,7 @@ export async function renderCalendar(container, { filter, onFilter, header }) {
     ...days.map(dayEl));
 
   /* Tâches sans session à venir */
-  const inSession = new Set(sessions.filter((s) => !isPast(s)).flatMap((s) => s.taskIds));
+  const inSession = nextSessions(sessions);
   const closedIds = new Set(projectList.filter(store.isClosed).map((p) => p.id));
   const place = new Map(store.workProjects(projectList).map((p, i) => [p.id, i]));
   const at = (t) => place.get(t.projectId) ?? 1e9;
@@ -444,28 +450,45 @@ function navBtn(label, cls, onclick) {
 
 /* ---------- Affecter une tâche ---------- */
 
+// Renvoie true si la tâche vient d'être affectée.
 async function assign(taskId, sessionId) {
   const s = await store.getSession(sessionId);
-  if (!s) return;
-  if (s.taskIds.includes(taskId)) { toast('Cette tâche est déjà dans la session.'); return; }
+  if (!s) return false;
+  if (s.taskIds.includes(taskId)) { toast('Cette tâche est déjà dans la session.'); return false; }
   await store.updateSession(sessionId, { taskIds: [...s.taskIds, taskId] });
   toast(`Tâche affectée : ${dayLabel(s.date).toLowerCase()}${s.start ? ` à ${s.start}` : ''}`);
   refresh();
+  return true;
 }
 
 // Sans glisser (téléphone) : on choisit parmi les prochaines sessions, ou on en crée une.
-async function planTask(task, sessions) {
+// Renvoie true si la tâche a été planifiée.
+export async function planTask(task, sessions, fields = {}) {
   const next = sessions.filter((s) => !isPast(s)).slice(0, 8);
-  const defaults = { taskIds: [task.id] };
-  if (!next.length) { await newSession(defaults); return; }
+  const defaults = { ...fields, taskIds: [task.id] };
+  if (!next.length) return !!(await newSession(defaults));
   const key = await choiceSheet({
     title: 'Dans quelle session ?',
     message: task.title,
     options: [{ key: 'new', label: 'Nouvelle session…', icon: 'plus' },
       ...next.map((s) => ({ key: s.id, label: [dayLabel(s.date), timeRange(s) || (s.minutes ? durationLabel(s.minutes) : '')].filter(Boolean).join(', '), hint: s.title || `${s.taskIds.length} tâche${s.taskIds.length > 1 ? 's' : ''}`, icon: 'today' }))],
   });
-  if (key === 'new') await newSession(defaults);
-  else if (key) await assign(task.id, key);
+  if (key === 'new') return !!(await newSession(defaults));
+  return key ? assign(task.id, key) : false;
+}
+
+// Retire une tâche de ses sessions à venir ; les sessions passées gardent la trace du travail fait.
+export async function unplanTask(task, onChange) {
+  const from = (await store.listSessions()).filter((s) => !isPast(s) && s.taskIds.includes(task.id));
+  for (const s of from) await store.updateSession(s.id, { taskIds: s.taskIds.filter((id) => id !== task.id) });
+  toast(from.length > 1 ? `Tâche retirée de ${from.length} sessions` : 'Tâche retirée de sa session', { duration: 5000, action: 'Annuler', onAction: async () => {
+    for (const { id } of from) {
+      const s = await store.getSession(id);
+      if (s && !s.taskIds.includes(task.id)) await store.updateSession(id, { taskIds: [...s.taskIds, task.id] });
+    }
+    onChange?.();
+  } });
+  onChange?.();
 }
 
 /* ---------- Glisser-déposer (souris) ---------- */
