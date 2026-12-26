@@ -1195,11 +1195,10 @@ body[data-view='calendar'] .main { scrollbar-gutter: stable; } /* une semaine vi
 
 @media (max-width: 899px) {
   .gantt-page { --glabel-w: 132px; --row: 44px; padding-bottom: 14px; }
-  .gantt-tools { flex-wrap: wrap; gap: 10px; margin-bottom: 12px; }
-  .gantt-tools .progress-line { flex: 1 0 100%; }
-  .gantt-tools .zoom-bar { flex: 1; }
-  .gantt-tools .zoom-bar button { padding: 0 6px; }
-  .btn.gantt-full-btn { height: 48px; padding: 0 12px; }
+  .gantt-tools { flex-wrap: nowrap; margin-bottom: 12px; }
+  .gantt-tools .progress-line { min-width: 0; }
+  .gantt-tools .progress-line > :first-child { min-width: 0; }
+  .btn.gantt-full-btn { height: 44px; padding: 0 12px; }
   .gantt-page .gantt-scroll { margin: 0 -16px; border-radius: 0; border-left: 0; border-right: 0; }
   .glabel { padding: 0 8px 0 12px; font-size: 13px; }
   .glabel:has(.gfold) { padding-left: 0; }

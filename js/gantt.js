@@ -17,7 +17,9 @@ const MONTHS_SHORT = ['Janv.', 'Févr.', 'Mars', 'Avr.', 'Mai', 'Juin', 'Juil.',
 const FOLD_KEY = 'crescent.ganttFold';
 const ZOOM_KEY = 'crescent.ganttZoom';
 const readFold = () => { try { return new Set(JSON.parse(localStorage.getItem(FOLD_KEY) || '[]')); } catch { return new Set(); } };
-const readZoom = () => ZOOMS.find((z) => z.key === localStorage.getItem(ZOOM_KEY)) || ZOOMS[1];
+// Sur téléphone, une seule échelle : le trimestre.
+const phone = window.matchMedia('(max-width: 899px), (pointer: coarse) and (max-height: 540px)');
+const readZoom = () => ZOOMS.find((z) => z.key === (phone.matches ? 'quarter' : localStorage.getItem(ZOOM_KEY))) || ZOOMS[1];
 
 /* ----- Plein écran / vue horizontale -----
    Sur téléphone, le Gantt passe en paysage : on demande au navigateur de
@@ -63,6 +65,7 @@ export function exitGanttFull(refresh) {
 }
 
 window.addEventListener('resize', paintRotation);
+phone.addEventListener('change', () => { if (document.body.dataset.view === 'gantt') lastRefresh?.(); });
 document.addEventListener('fullscreenchange', () => {
   if (!document.fullscreenElement && usedFullscreen && full) exitGanttFull(lastRefresh);
 });
@@ -104,7 +107,7 @@ export async function renderGantt(container, { project, header }) {
   const tools = h('div', { class: 'gantt-tools' },
     h('strong', { class: 'gantt-name' }, project.name),
     prog ? h('div', { class: 'progress-line' }, progressBar(prog.pct, project), h('span', { class: 'muted small' }, `${prog.pct} % · ${prog.done}/${prog.total} tâches faites`)) : h('span', { class: 'grow' }),
-    dated.length ? h('div', { class: 'segmented mode-bar zoom-bar' }, ...ZOOMS.map((z) => h('button', {
+    dated.length && !phone.matches ? h('div', { class: 'segmented mode-bar zoom-bar' }, ...ZOOMS.map((z) => h('button', {
       type: 'button', class: z === zoom ? 'active' : '', 'aria-pressed': String(z === zoom),
       onclick: () => { localStorage.setItem(ZOOM_KEY, z.key); refresh(); },
     }, z.label))) : null,
