@@ -1,10 +1,12 @@
 // Imports automatiques : des notes au format sauvegarde, déposées dans un sous-dossier
 // du dossier du PC. Pour en ajouter un, il suffit d'une ligne dans SOURCES.
+// Les livrables avec leurs fichiers (Setup, Backup…) passent par livrables.js.
 //
 // - Le dossier est seulement lu : aucun fichier n'y est modifié ni effacé.
 // - Une note déjà connue de Crescent, même supprimée, n'est jamais reprise.
 import * as db from './db.js';
 import * as store from './store.js';
+import * as livrables from './livrables.js';
 import { toast } from './util.js';
 
 // folder : le sous-dossier lu ; file : les seuls fichiers pris en compte ;
@@ -25,14 +27,25 @@ let waiting = [];
 // Fichiers pas encore importables, avec la raison (affichés dans Réglages).
 export const pending = () => waiting;
 
+// Le sous-dossier est cherché dans le dossier du PC, puis dans son dossier « Setup ».
+async function openFolder(root, name) {
+  for (const parts of [[name], ['Setup', name]]) {
+    try {
+      let dir = root;
+      for (const p of parts) dir = await dir.getDirectoryHandle(p);
+      return dir;
+    } catch (err) {
+      if (err.name !== 'NotFoundError' && err.name !== 'TypeMismatchError') throw err;
+    }
+  }
+  return null;
+}
+
 async function sourceFiles(root, source) {
   const files = [];
-  try {
-    const dir = await root.getDirectoryHandle(source.folder);
-    for await (const e of dir.values()) if (e.kind === 'file' && source.file.test(e.name)) files.push(await e.getFile());
-  } catch (err) {
-    if (err.name !== 'NotFoundError' && err.name !== 'TypeMismatchError') throw err;
-  }
+  const dir = await openFolder(root, source.folder);
+  if (!dir) return files;
+  for await (const e of dir.values()) if (e.kind === 'file' && source.file.test(e.name)) files.push(await e.getFile());
   const base = (f) => f.name.slice(0, -5); // sans « .json » : l'original passe avant sa copie « (2) »
   return files.sort((a, b) => base(a).localeCompare(base(b)));
 }
@@ -87,9 +100,13 @@ async function addNote(raw, source) {
 
 // Importe les notes nouvelles de chaque source. À appeler une fois la synchronisation passée :
 // Crescent sait alors ce qui a été supprimé ou modifié sur tes autres appareils.
-export async function importAll(root) {
+// pc : où est le dossier d'un projet et comment y ranger un fichier (voir livrables.js).
+export async function importAll(root, pc) {
   waiting = [];
   for (const source of SOURCES) await importSource(root, source);
+  const base = await openFolder(root, livrables.FOLDER);
+  const added = base ? await livrables.receiveAll(base, pc, waiting) : [];
+  if (added.length) toast(added.length === 1 ? `Importé : ${store.noteTitle(added[0])}` : `${added.length} livrables importés`, { duration: 6000 });
 }
 
 async function importSource(root, source) {
