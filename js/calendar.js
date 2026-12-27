@@ -1,7 +1,7 @@
 // Calendrier : les sessions de travail prévues, et les tâches affectées à chacune.
 // Un petit mois pour choisir le jour, la semaine (le jour seul sur téléphone), et
 // les tâches qui n'ont pas encore de session. Sur ordinateur, on glisse une tâche
-// sur une session ou sur un jour, et une session d'un jour à l'autre.
+// sur une session ou sur un jour, d'une session à une autre, et une session d'un jour à l'autre.
 import { h, icon, toast, choiceSheet, closeOutside, openDialog, isOpenKey, longDate } from './util.js';
 import * as store from './store.js';
 import { tile, addDays, parseISO, dayLabel, dateChip, dueSign, dueState, taskSheet, toggleDone } from './tasks.js';
@@ -30,8 +30,8 @@ export function durationLabel(min) {
 }
 
 const total = (sessions) => sessions.reduce((n, s) => n + s.minutes, 0);
-// L'horaire est facultatif : sans lui, start vaut '' et minutes est la durée prévue, ou 0.
-const timeRange = (s) => (s.start ? `${s.start} – ${toHM(toMin(s.start) + s.minutes)}` : '');
+// Horaire et durée sont facultatifs : start vaut '' sans horaire, minutes vaut 0 sans durée.
+const timeRange = (s) => (s.start && s.minutes ? `${s.start} – ${toHM(toMin(s.start) + s.minutes)}` : s.start);
 const planned = (sessions) => (total(sessions) ? durationLabel(total(sessions)) : `${sessions.length} session${sessions.length > 1 ? 's' : ''}`);
 const isPast = store.isPastSession;
 const mondayOf = (iso) => addDays(iso, -((parseISO(iso).getDay() + 6) % 7));
@@ -98,6 +98,7 @@ export async function sessionSheet(session = null, defaults = {}) {
   const tasks = (await store.listTasks()).filter((t) => !t.milestone);
   const projects = await store.listProjects();
   const known = new Set(tasks.map((t) => t.id));
+  const next = await store.nextSessions();
   const isNew = !session;
   const day = defaults.date || store.todayISO();
   const s = session || { title: '', minutes: 0, taskIds: [], date: day, start: '', ...defaults };
@@ -113,7 +114,6 @@ export async function sessionSheet(session = null, defaults = {}) {
     const length = h('select', { 'aria-label': 'Durée', onchange: () => { minutes = +length.value; paintTimes(); } });
     const addTime = h('button', { class: 'time-add', type: 'button', onclick: () => {
       timed = true;
-      minutes ||= 60;
       start.value = suggestStart(date.value || day, all.filter((x) => x.id !== s.id));
       paintTimes();
       start.focus();
@@ -124,20 +124,20 @@ export async function sessionSheet(session = null, defaults = {}) {
       range.hidden = !timed;
       dropTime.hidden = !timed;
       addTime.hidden = timed;
-      if (timed) end.value = toHM(toMin(start.value) + minutes);
-      // Une durée hors de la liste (1 h 15…) y est ajoutée, pour rester lisible. Sans horaire, elle est facultative.
-      const choices = [...new Set([...(timed ? [] : [0]), ...DURATIONS, minutes])].sort((a, b) => a - b);
-      length.replaceChildren(...choices.map((m) => h('option', { value: m, selected: m === minutes }, m ? durationLabel(m) : 'Durée')));
+      if (timed) end.value = minutes ? toHM(toMin(start.value) + minutes) : '';
+      // Une durée hors de la liste (1 h 15…) y est ajoutée, pour rester lisible.
+      const choices = [...new Set([0, ...DURATIONS, minutes])].sort((a, b) => a - b);
+      length.replaceChildren(...choices.map((m) => h('option', { value: m, selected: m === minutes }, m ? durationLabel(m) : minutes ? 'Sans durée' : 'Durée')));
     }
     // Changer le début garde la durée ; changer la fin change la durée (après minuit : le lendemain).
-    // Effacer le début (bouton du téléphone) retire l'horaire.
+    // Effacer le début (bouton du téléphone) retire l'horaire ; effacer la fin retire la durée.
     start.addEventListener('change', () => { if (!start.value) timed = false; paintTimes(); });
     end.addEventListener('change', () => {
-      if (end.value) minutes = (toMin(end.value) - toMin(start.value) + DAY_MIN) % DAY_MIN;
+      minutes = end.value ? (toMin(end.value) - toMin(start.value) + DAY_MIN) % DAY_MIN : 0;
       paintTimes();
     });
 
-    // Tâches : celles choisies en tête, puis celles encore à faire, par projet.
+    // Tâches : celles de la session en tête, puis celles à faire sans session à venir, par projet.
     const countText = h('div', { class: 'section-label' });
     const foldAllSlot = h('span', {});
     const list = h('div', { class: 'pick-list cal-pick' });
@@ -146,7 +146,8 @@ export async function sessionSheet(session = null, defaults = {}) {
     const at = (t) => place.get(t.projectId) ?? Infinity;
     const projectsById = new Map(projects.map((p) => [p.id, p]));
     const closedIds = new Set(projects.filter((p) => store.isClosed(p) && p.id !== defaults.projectId).map((p) => p.id));
-    const choices = tasks.filter((t) => first.has(t.id) || (t.status !== 'done' && !closedIds.has(t.projectId)));
+    const todo = tasks.filter((t) => t.status !== 'done' && !closedIds.has(t.projectId));
+    const choices = tasks.filter((t) => first.has(t.id) || (todo.includes(t) && !next.has(t.id)));
     const row = (t) => {
       const el = h('button', {
         class: `pick-row ${chosen.has(t.id) ? 'selected' : ''}`, type: 'button', 'aria-pressed': String(chosen.has(t.id)),
@@ -177,7 +178,7 @@ export async function sessionSheet(session = null, defaults = {}) {
       }
       foldAllSlot.replaceChildren(...[foldAll(groups, paintTasks)].filter(Boolean));
       const top = list.scrollTop;
-      list.replaceChildren(...(rows.length ? rows : [h('p', { class: 'muted small' }, 'Aucune tâche à faire pour l’instant.')]));
+      list.replaceChildren(...(rows.length ? rows : [h('p', { class: 'muted small' }, todo.length ? 'Toutes les tâches à faire sont déjà planifiées.' : 'Aucune tâche à faire pour l’instant.')]));
       list.scrollTop = top;
     }
 
@@ -187,8 +188,8 @@ export async function sessionSheet(session = null, defaults = {}) {
     const submit = async (e) => {
       e.preventDefault();
       if (busy) return;
-      if (timed && (!minutes || minutes > MAX_MIN)) {
-        err.textContent = minutes ? 'Une session dure 12 heures au plus : vérifie l’heure de fin.' : 'La fin doit être après le début.';
+      if (timed && minutes > MAX_MIN) {
+        err.textContent = 'Une session dure 12 heures au plus : vérifie l’heure de fin.';
         err.hidden = false;
         return;
       }
@@ -210,7 +211,7 @@ export async function sessionSheet(session = null, defaults = {}) {
         title,
         h('label', { class: 'stack-tight' }, h('span', { class: 'section-label' }, 'Jour'), date),
         h('div', { class: 'stack-tight' },
-          h('div', { class: 'cal-pick-top' }, h('span', { class: 'section-label' }, 'Horaire (facultatif)'), dropTime),
+          h('div', { class: 'cal-pick-top' }, h('span', { class: 'section-label' }, 'Horaire et durée (facultatifs)'), dropTime),
           h('div', { class: 'field time-line' }, icon('clock'), addTime, range, length)),
         h('div', { class: 'cal-pick-top' }, countText, foldAllSlot),
         list,
@@ -331,16 +332,19 @@ export async function renderCalendar(container, { filter, onFilter, header }) {
     ...list.map((t) => {
       const done = t.status === 'done';
       const p = projects.get(t.projectId);
-      return h('div', { class: `cal-task ${done ? 'done' : ''}` },
+      const line = h('div', { class: `cal-task ${done ? 'done' : ''}`, dataset: { id: t.id }, draggable: done ? null : 'true' },
         h('button', { class: `task-check ${done ? 'on' : ''}`, type: 'button', title: done ? 'Pas faite' : 'Faite', 'aria-label': `${done ? 'Marquer comme pas faite' : 'Marquer comme faite'} : ${t.title}`, onclick: (e) => { e.stopPropagation(); toggleDone(t, refresh); } }, icon('check')),
         h('button', { class: 'cal-task-title', type: 'button', title: 'Ouvrir la tâche', onclick: async (e) => { e.stopPropagation(); if (await taskSheet(t)) refresh(); } }, t.title || 'Sans titre'),
         !done && t.due === s.date ? h('span', { class: `due-flag ${dueState(t)}`, title: 'Échéance ce jour' }, icon('flag'), h('span', { class: 'sr-only' }, 'Échéance ce jour')) : null,
-        p ? h('span', { title: p.name }, tile(p, 'mini')) : null);
+        p ? h('span', { title: p.name }, tile(p, 'mini')) : null,
+        done ? null : h('button', { class: 'icon-btn cal-move', type: 'button', title: 'Déplacer vers une autre session', 'aria-label': `Déplacer vers une autre session : ${t.title}`, onclick: (e) => { e.stopPropagation(); moveTask(t, s); } }, icon('move')));
+      if (!done) draggable(line, 'task', t.id, s.id);
+      return line;
     }),
     list.length ? null : h('span', { class: 'muted small' }, '+ Affecter des tâches'));
     card.style.setProperty('--pc', colorOf(list[0]));
     draggable(card, 'session', s.id);
-    dropZone(card, ['task'], (_, id) => assign(id, s.id));
+    dropZone(card, ['task'], ({ id, from }) => { if (from !== s.id) (from ? move(id, from, s.id) : assign(id, s.id)); });
     return card;
   };
   const days = Array.from({ length: 7 }, (_, i) => addDays(weekStart, i));
@@ -451,19 +455,52 @@ async function assign(taskId, sessionId) {
   return true;
 }
 
+// Passe une tâche d'une session à une autre.
+async function move(taskId, fromId, toId, { isNew = false } = {}) {
+  const from = await store.getSession(fromId);
+  const to = await store.getSession(toId);
+  if (!from || !to) return;
+  const had = to.taskIds.includes(taskId);
+  const undoTo = isNew || !had; // annuler laisse la tâche là où elle était déjà
+  if (!had) await store.updateSession(toId, { taskIds: [...to.taskIds, taskId] });
+  await store.updateSession(fromId, { taskIds: from.taskIds.filter((id) => id !== taskId) });
+  toast(`Tâche déplacée : ${dayLabel(to.date).toLowerCase()}${to.start ? ` à ${to.start}` : ''}`, { duration: 5000, action: 'Annuler', onAction: async () => {
+    const [back, left] = [await store.getSession(fromId), await store.getSession(toId)];
+    if (!back) { toast('La session de départ n’existe plus.'); return; }
+    if (!back.taskIds.includes(taskId)) await store.updateSession(fromId, { taskIds: [...back.taskIds, taskId] });
+    if (left && undoTo) await store.updateSession(toId, { taskIds: left.taskIds.filter((id) => id !== taskId) });
+  } });
+}
+
+// Déplace une tâche vers une session à créer. Décochée dans la fiche, elle reste où elle était.
+async function moveToNew(taskId, fromId, fields = {}) {
+  const s = await newSession({ ...fields, taskIds: [taskId] });
+  if (s?.taskIds.includes(taskId)) await move(taskId, fromId, s.id, { isNew: true });
+}
+
 // Sans glisser (téléphone) : on choisit parmi les prochaines sessions, ou on en crée une.
-// Renvoie true si la tâche a été planifiée.
-export async function planTask(task, fields = {}) {
-  const next = (await store.listSessions()).filter((s) => !isPast(s)).slice(0, 8);
-  const defaults = { ...fields, taskIds: [task.id] };
-  if (!next.length) return !!(await newSession(defaults));
-  const key = await choiceSheet({
-    title: 'Dans quelle session ?',
+// Renvoie l'identifiant de la session, « new », ou null.
+async function chooseSession(task, exceptId) {
+  const next = (await store.listSessions()).filter((s) => !isPast(s) && s.id !== exceptId).slice(0, 8);
+  if (!next.length) return 'new';
+  return choiceSheet({
+    title: exceptId ? 'Déplacer dans quelle session ?' : 'Dans quelle session ?',
     message: task.title,
     options: [{ key: 'new', label: 'Nouvelle session…', icon: 'plus' },
       ...next.map((s) => ({ key: s.id, label: [dayLabel(s.date), timeRange(s) || (s.minutes ? durationLabel(s.minutes) : '')].filter(Boolean).join(', '), hint: s.title || `${s.taskIds.length} tâche${s.taskIds.length > 1 ? 's' : ''}`, icon: 'today' }))],
   });
-  if (key === 'new') return !!(await newSession(defaults));
+}
+
+async function moveTask(task, from) {
+  const key = await chooseSession(task, from.id);
+  if (key === 'new') await moveToNew(task.id, from.id);
+  else if (key) await move(task.id, from.id, key);
+}
+
+// Renvoie true si la tâche a été planifiée.
+export async function planTask(task, fields = {}) {
+  const key = await chooseSession(task);
+  if (key === 'new') return !!(await newSession({ ...fields, taskIds: [task.id] }));
   return key ? assign(task.id, key) : false;
 }
 
@@ -483,11 +520,12 @@ export async function unplanTask(task, onChange) {
 
 /* ---------- Glisser-déposer (souris) ---------- */
 
-let dragged = null; // { type: 'task' | 'session', id }
+let dragged = null; // { type: 'task' | 'session', id, from : session d'où vient la tâche }
 
-function draggable(el, type, id) {
+function draggable(el, type, id, from = null) {
   el.addEventListener('dragstart', (e) => {
-    dragged = { type, id };
+    e.stopPropagation(); // une tâche glissée n'emporte pas sa session
+    dragged = { type, id, from };
     e.dataTransfer.setData('text/plain', id);
     e.dataTransfer.effectAllowed = 'move';
     el.classList.add('dragging');
@@ -510,15 +548,16 @@ function dropZone(el, types, onDrop) {
     e.preventDefault();
     e.stopPropagation();
     el.classList.remove('over');
-    const { type, id } = dragged;
+    const item = dragged;
     dragged = null;
-    onDrop(type, id);
+    onDrop(item);
   });
 }
 
 // Sur un jour : une tâche ouvre une nouvelle session, une session change de jour.
 function dropDay(el, iso) {
-  dropZone(el, ['task', 'session'], async (type, id) => {
+  dropZone(el, ['task', 'session'], async ({ type, id, from }) => {
+    if (type === 'task' && from) { await moveToNew(id, from, { date: iso }); return; }
     if (type === 'task') { await newSession({ date: iso, taskIds: [id] }); return; }
     const s = await store.getSession(id);
     if (!s || s.date === iso) return;
