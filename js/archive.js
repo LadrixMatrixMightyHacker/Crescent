@@ -9,7 +9,8 @@
 //     Notes sans catégorie/
 //
 // - Sens unique : Crescent écrit dans le dossier, il n'y relit jamais de données.
-//   Seule exception : les fichiers déposés pour les imports automatiques (voir imports.js).
+//   Seule exception : les fichiers déposés pour les imports automatiques (voir imports.js
+//   et livrables.js), que les livrables rangent aussi dans le dossier de leur projet.
 // - On ne remplace et on n'efface que ce qui est inscrit dans l'index (créé par
 //   Crescent), et on n'efface que si Crescent sait que l'élément a été supprimé,
 //   déplacé ou verrouillé : un appareil encore vide n'efface donc rien.
@@ -555,13 +556,36 @@ async function writeAll(dir, force) {
   return { written, failed, stuck };
 }
 
+// Où un import range ses fichiers : dans le dossier actuel du projet. Un fichier déjà là
+// sous le même nom part dans « Anciennes versions » ; il n'est jamais effacé.
+async function importTarget(dir) {
+  const { root } = await locate(dir);
+  const { files } = await readIndex(root);
+  return {
+    async projectDir(id) {
+      const file = files[`project:${id}`];
+      return file ? split(file.path)[0].join('/') : (await wantedFiles()).dirOf.get(id);
+    },
+    async save(path, file) {
+      const [dirs, name] = split(path);
+      const folder = await openDir(root, dirs, true);
+      if (await hasEntry(folder, name)) {
+        const old = await folder.getFileHandle(name);
+        if (await sameContent(await old.getFile(), file)) return;
+        await moveFile(folder, old, await folder.getDirectoryHandle('Anciennes versions', { create: true }));
+      }
+      await writeFile(root, path, file);
+    },
+  };
+}
+
 // Les imports passent après une synchronisation réussie, sinon une note modifiée
 // ou supprimée sur un autre appareil reviendrait. Un souci ici n'empêche pas d'écrire.
 async function receiveImports(dir) {
   try {
     const { level, busy } = sync.status();
     if ((await sync.ready()) && (level !== 'ok' || busy)) return;
-    await importAll(dir);
+    await importAll(dir, await importTarget(dir));
   } catch (err) {
     console.warn('Imports', err);
   }
@@ -692,7 +716,7 @@ export async function renderSettingsSection(el) {
     h('p', {}, `Dossier : ${label}`),
     status,
     pending().length ? h('p', { class: 'sync-state warn' }, `Imports en attente : ${pending().join(', ')}.`) : '',
-    h('p', { class: 'muted small' }, 'Les Reviews du sous-dossier « Reviews auto » entrent toutes seules dans Crescent. Pour le reste, sens unique : modifier un de ces fichiers ne change rien dans Crescent, et ta modification sera remplacée. Une note supprimée ou verrouillée dans Crescent disparaît aussi du dossier. Les documents que tu y ajoutes toi-même ne sont jamais effacés : ils suivent leur projet quand son numéro ou son nom change. Tu peux renommer ce dossier : il suffira de le choisir à nouveau ici.'),
+    h('p', { class: 'muted small' }, 'Les Reviews du sous-dossier « Reviews auto » et les livrables de « Livrables auto » entrent tout seuls dans Crescent. Pour le reste, sens unique : modifier un de ces fichiers ne change rien dans Crescent, et ta modification sera remplacée. Une note supprimée ou verrouillée dans Crescent disparaît aussi du dossier. Les documents que tu y ajoutes toi-même ne sont jamais effacés : ils suivent leur projet quand son numéro ou son nom change. Tu peux renommer ce dossier : il suffira de le choisir à nouveau ici.'),
     h('div', { class: 'row' },
       granted
         ? h('button', { class: 'btn btn-primary', onclick: async () => { if (await archiveNow({ force: true })) toast('Dossier entièrement mis à jour'); rerender(); } }, icon('sync'), 'Tout réécrire maintenant')
