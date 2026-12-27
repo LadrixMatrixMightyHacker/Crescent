@@ -9,7 +9,7 @@
 //     Notes sans catégorie/
 //
 // - Sens unique : Crescent écrit dans le dossier, il n'y relit jamais de données.
-//   Seule exception : les Reviews déposées dans « Reviews auto » (voir reviews.js).
+//   Seule exception : les fichiers déposés pour les imports automatiques (voir imports.js).
 // - On ne remplace et on n'efface que ce qui est inscrit dans l'index (créé par
 //   Crescent), et on n'efface que si Crescent sait que l'élément a été supprimé,
 //   déplacé ou verrouillé : un appareil encore vide n'efface donc rien.
@@ -17,7 +17,7 @@
 import * as db from './db.js';
 import * as store from './store.js';
 import * as sync from './sync.js';
-import { importReviews, pending } from './reviews.js';
+import { importAll, pending } from './imports.js';
 import { noteToText, safeName } from './export.js';
 import { projectWorkbook, generalWorkbook, isLate } from './xlsx.js';
 import { h, icon, toast, confirmSheet } from './util.js';
@@ -555,15 +555,15 @@ async function writeAll(dir, force) {
   return { written, failed, stuck };
 }
 
-// Les Reviews arrivent après une synchronisation réussie, sinon une Review modifiée
+// Les imports passent après une synchronisation réussie, sinon une note modifiée
 // ou supprimée sur un autre appareil reviendrait. Un souci ici n'empêche pas d'écrire.
-async function receiveReviews(dir) {
+async function receiveImports(dir) {
   try {
     const { level, busy } = sync.status();
     if ((await sync.ready()) && (level !== 'ok' || busy)) return;
-    await importReviews(dir);
+    await importAll(dir);
   } catch (err) {
-    console.warn('Reviews', err);
+    console.warn('Imports', err);
   }
 }
 
@@ -583,7 +583,7 @@ export async function archiveNow({ force = false } = {}) {
     }
     // Une seule fenêtre de Crescent écrit à la fois.
     const res = await navigator.locks.request('crescent-archive', async () => {
-      await receiveReviews(dir);
+      await receiveImports(dir);
       return writeAll(dir, force);
     });
     const time = new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit' }).format(new Date());
@@ -691,7 +691,7 @@ export async function renderSettingsSection(el) {
   el.replaceChildren(title,
     h('p', {}, `Dossier : ${label}`),
     status,
-    pending().length ? h('p', { class: 'sync-state warn' }, `Reviews en attente : ${pending().join(', ')}.`) : '',
+    pending().length ? h('p', { class: 'sync-state warn' }, `Imports en attente : ${pending().join(', ')}.`) : '',
     h('p', { class: 'muted small' }, 'Les Reviews du sous-dossier « Reviews auto » entrent toutes seules dans Crescent. Pour le reste, sens unique : modifier un de ces fichiers ne change rien dans Crescent, et ta modification sera remplacée. Une note supprimée ou verrouillée dans Crescent disparaît aussi du dossier. Les documents que tu y ajoutes toi-même ne sont jamais effacés : ils suivent leur projet quand son numéro ou son nom change. Tu peux renommer ce dossier : il suffira de le choisir à nouveau ici.'),
     h('div', { class: 'row' },
       granted
