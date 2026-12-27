@@ -9,6 +9,7 @@
 //     Notes sans catégorie/
 //
 // - Sens unique : Crescent écrit dans le dossier, il n'y relit jamais de données.
+//   Seule exception : les fichiers déposés pour les imports automatiques (voir imports.js).
 // - On ne remplace et on n'efface que ce qui est inscrit dans l'index (créé par
 //   Crescent), et on n'efface que si Crescent sait que l'élément a été supprimé,
 //   déplacé ou verrouillé : un appareil encore vide n'efface donc rien.
@@ -16,6 +17,7 @@
 import * as db from './db.js';
 import * as store from './store.js';
 import * as sync from './sync.js';
+import { importAll, pending } from './imports.js';
 import { noteToText, safeName } from './export.js';
 import { projectWorkbook, generalWorkbook, isLate } from './xlsx.js';
 import { h, icon, toast, confirmSheet } from './util.js';
@@ -553,6 +555,18 @@ async function writeAll(dir, force) {
   return { written, failed, stuck };
 }
 
+// Les imports passent après une synchronisation réussie, sinon une note modifiée
+// ou supprimée sur un autre appareil reviendrait. Un souci ici n'empêche pas d'écrire.
+async function receiveImports(dir) {
+  try {
+    const { level, busy } = sync.status();
+    if ((await sync.ready()) && (level !== 'ok' || busy)) return;
+    await importAll(dir);
+  } catch (err) {
+    console.warn('Imports', err);
+  }
+}
+
 let running = false;
 let again = false;
 
@@ -568,7 +582,10 @@ export async function archiveNow({ force = false } = {}) {
       return false;
     }
     // Une seule fenêtre de Crescent écrit à la fois.
-    const res = await navigator.locks.request('crescent-archive', () => writeAll(dir, force));
+    const res = await navigator.locks.request('crescent-archive', async () => {
+      await receiveImports(dir);
+      return writeAll(dir, force);
+    });
     const time = new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit' }).format(new Date());
     if (res.failed.length) {
       setState('warn', `Pas encore à jour : ${res.failed.slice(0, 3).join(', ')}${res.failed.length > 3 ? '…' : ''}. Ferme ce fichier s’il est ouvert, ou raccourcis son nom s’il est très long ; je réessaie tout seul.`);
@@ -674,7 +691,8 @@ export async function renderSettingsSection(el) {
   el.replaceChildren(title,
     h('p', {}, `Dossier : ${label}`),
     status,
-    h('p', { class: 'muted small' }, 'Sens unique : modifier un de ces fichiers ne change rien dans Crescent, et ta modification sera remplacée. Une note supprimée ou verrouillée dans Crescent disparaît aussi du dossier. Les documents que tu y ajoutes toi-même ne sont jamais effacés : ils suivent leur projet quand son numéro ou son nom change. Tu peux renommer ce dossier : il suffira de le choisir à nouveau ici.'),
+    pending().length ? h('p', { class: 'sync-state warn' }, `Imports en attente : ${pending().join(', ')}.`) : '',
+    h('p', { class: 'muted small' }, 'Les Reviews du sous-dossier « Reviews auto » entrent toutes seules dans Crescent. Pour le reste, sens unique : modifier un de ces fichiers ne change rien dans Crescent, et ta modification sera remplacée. Une note supprimée ou verrouillée dans Crescent disparaît aussi du dossier. Les documents que tu y ajoutes toi-même ne sont jamais effacés : ils suivent leur projet quand son numéro ou son nom change. Tu peux renommer ce dossier : il suffira de le choisir à nouveau ici.'),
     h('div', { class: 'row' },
       granted
         ? h('button', { class: 'btn btn-primary', onclick: async () => { if (await archiveNow({ force: true })) toast('Dossier entièrement mis à jour'); rerender(); } }, icon('sync'), 'Tout réécrire maintenant')
