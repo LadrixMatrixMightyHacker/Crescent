@@ -573,10 +573,10 @@ export async function listSessions() {
     .sort((a, b) => a.date.localeCompare(b.date) || a.start.localeCompare(b.start) || (a.createdAt || 0) - (b.createdAt || 0));
 }
 
-// Passée à sa fin ; sans horaire, une fois le jour fini.
+// Passée à sa fin ; sans horaire ou sans durée, une fois le jour fini.
 export function isPastSession(s) {
   const [y, m, d] = s.date.split('-').map(Number);
-  const [hh, mm] = (s.start || '24:00').split(':').map(Number);
+  const [hh, mm] = (s.start && s.minutes ? s.start : '24:00').split(':').map(Number);
   return new Date(y, m - 1, d, hh, mm + (s.start ? s.minutes : 0)) < new Date();
 }
 

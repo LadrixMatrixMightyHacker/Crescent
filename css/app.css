@@ -990,6 +990,9 @@ body[data-view='calendar'] .main { scrollbar-gutter: stable; } /* une semaine vi
 .cal-task .task-check { margin: 0; }
 .cal-task-title { flex: 1; min-width: 0; text-align: left; font-size: 15px; overflow-wrap: anywhere; }
 .cal-task-title:hover { text-decoration: underline; text-underline-offset: 3px; }
+.cal-task[draggable].dragging { opacity: 0.4; }
+.cal-move { flex: none; width: 30px; height: 30px; margin: -3px -6px -3px -4px; border-radius: 8px; }
+.cal-move .icon { width: 17px; height: 17px; }
 .cal-task.done .cal-task-title { color: var(--muted); text-decoration: line-through; }
 
 .cal-waiting { display: flex; flex-direction: column; gap: 10px; }
@@ -1070,6 +1073,7 @@ body[data-view='calendar'] .main { scrollbar-gutter: stable; } /* une semaine vi
   .cal-cell { height: 48px; }
   .cal-dues .chip { min-height: 34px; }
   .cal-task, .cal-wait-main { min-height: 40px; }
+  .cal-move { width: 40px; height: 40px; margin: 0 -8px 0 -6px; }
   .cal-fold { min-height: 44px; }
   .cal-fold-all { padding: 12px 0; }
   /* La date sous le titre, qui garde ainsi toute la largeur. */

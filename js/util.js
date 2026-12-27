@@ -32,6 +32,7 @@ export const icons = {
   projects: svg(P('M3.5 6.5a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2v9.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2Z')),
   search: svg('<circle cx="11" cy="11" r="6.5"/>' + P('m20 20-4.2-4.2')),
   plus: svg(P('M12 5v14M5 12h14'), 'stroke-width="2"'),
+  move: svg(P('M4.5 12h14.5M13 6l6 6-6 6')),
   back: svg(P('m14.5 5-7 7 7 7'), 'stroke-width="2"'),
   trash: svg(P('M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13M10 11v5.5M14 11v5.5')),
   pin: svg(P('M9 3.5h6l-1 5 3.5 3.5v1.5h-11V12L10 8.5ZM12 13.5V20.5')),
