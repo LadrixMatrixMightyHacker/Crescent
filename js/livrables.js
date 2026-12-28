@@ -8,6 +8,9 @@
 //
 // Crescent s'occupe du reste, selon la « Fiche d'identité projets » : projet, catégorie,
 // titre, numéro, fichiers joints à la note et rangés dans le dossier du projet.
+//
+// Hors projet : "projet": null, "sujet": "Recette de pain". La note va dans l'onglet Notes,
+// sans catégorie (« Prompt 01 - Recette de pain »), et ses fichiers dans « Notes/<sujet> ».
 import * as db from './db.js';
 import * as store from './store.js';
 import { safeName, textToBlocks } from './export.js';
@@ -80,12 +83,14 @@ async function ensureCategory(project, matches, name) {
 }
 
 // « Setup - Mist », puis « Setup 02 - Mist » ; « Review 01 - Mist », puis « Review 02 - Mist ».
+// Sans projet, chaque sujet a sa propre numérotation.
 async function nextTitle(type, project, category, subject) {
-  const annexes = new Set((project.categories || []).filter(isAnnex).map((c) => c.id));
-  const inScope = isAnnex(category) ? (n) => n.categoryId === category.id : (n) => !annexes.has(n.categoryId);
+  const annexes = new Set((project?.categories || []).filter(isAnnex).map((c) => c.id));
+  const inScope = !project ? (n) => norm(n.title).endsWith(`- ${norm(subject)}`)
+    : isAnnex(category) ? (n) => n.categoryId === category.id : (n) => !annexes.has(n.categoryId);
   const pattern = new RegExp(`^${norm(type.title)}(?: (\\d+))? ?-`);
   let last = 0;
-  for (const n of await store.listNotes({ projectId: project.id })) {
+  for (const n of await store.listNotes({ projectId: project?.id })) {
     const m = inScope(n) && norm(n.title).match(pattern);
     if (m) last = Math.max(last, Number(m[1] || 1));
   }
@@ -149,23 +154,28 @@ function skillText(text, isTitle) {
 const findAnnex = (name) => (c) => isAnnex(c) && norm(c.name).replace(/^annexe ?- ?/, '') === norm(name);
 const annexOf = (data) => String(data.annexe || '').replace(/^\s*annexe\s*-\s*/i, '').trim();
 
+// Le sujet d'un livrable sans projet ; à défaut, le début de son texte.
+function subjectOf(data) {
+  const first = data.texte.split('\n').map((l) => l.replace(/^[#\s-]+/, '').trim()).find(Boolean) || 'Sans projet';
+  return String(data.sujet || '').replace(/\s+/g, ' ').trim() || first.slice(0, 60).trim();
+}
+
 // Une note ouverte à l'écran serait réenregistrée par-dessus : on attend.
 const isOpen = (note) => location.hash.includes(note.id);
 
 async function receiveMain(data, project, id) {
-  const annexName = annexOf(data);
-  const short = annexName || shortName(project);
+  const annexName = project ? annexOf(data) : '';
+  const short = !project ? subjectOf(data).split(' - ')[0].trim() : annexName || shortName(project);
   const { title, body } = skillText(data.texte, (t) => t.startsWith(`${norm(short)} - `));
   const category = annexName ? await ensureCategory(project, findAnnex(annexName), `Annexe - ${annexName}`) : null;
   const blocks = textToBlocks(body);
-  const notes = await store.listNotes({ projectId: project.id });
-  const note = notes.find((n) => (category
-    ? n.categoryId === category.id && (norm(n.title) === norm(short) || norm(n.title).startsWith(`${norm(short)} - `))
-    : n.role === 'main'));
+  const notes = await store.listNotes({ projectId: project?.id });
+  const named = (n) => norm(n.title) === norm(short) || norm(n.title).startsWith(`${norm(short)} - `);
+  const note = notes.find((n) => (!project ? named(n) : category ? n.categoryId === category.id && named(n) : n.role === 'main'));
   if (!note) {
-    const fields = category ? { categoryId: category.id } : { role: 'main' };
+    const fields = !project ? {} : category ? { categoryId: category.id } : { role: 'main' };
     const clean = mergeMain([], blocks).blocks;
-    const created = await store.createNote({ id, title: title || (category ? annexName : project.name), blocks: clean, projectId: project.id, ...fields });
+    const created = await store.createNote({ id, title: title || (project && !category ? project.name : short), blocks: clean, projectId: project?.id || null, ...fields });
     await store.syncNoteTasks(created);
     return created;
   }
@@ -174,7 +184,7 @@ async function receiveMain(data, project, id) {
   if (isOpen(note)) throw new Waiting('la note principale est ouverte : elle sera complétée quand tu la quitteras');
   const { blocks: merged, added } = mergeMain(note.blocks, blocks);
   if (!added) return null;
-  return store.saveNote({ ...note, title: note.title.trim() || title || project.name, blocks: merged, livrables: [...(note.livrables || []), id] });
+  return store.saveNote({ ...note, title: note.title.trim() || title || short, blocks: merged, livrables: [...(note.livrables || []), id] });
 }
 
 // « Contexte - Mist », sans catégorie, devient « Contexte 01 - Mist » dans la catégorie « Contexte ».
@@ -197,23 +207,33 @@ export async function tidyContexts() {
   await db.put('meta', { key: 'contextesRanges', value: true });
 }
 
-async function receive(dir, name, text, pc) {
-  const data = parse(text);
-  const id = await idFor(`${name}\n${text}`);
-  if (await db.get('notes', id)) return null; // déjà importé, même si tu l'as supprimé depuis
-  const { type } = data;
-  const project = await findProject(data.projet);
-  if (type.main) return receiveMain(data, project, id);
-  if (type === TYPES.contexte) data.texte = skillText(data.texte, (t) => /^contexte( \d+)? - /.test(t)).body;
-  const files = [];
-  for (const path of data.fichiers) files.push({ path, file: await openFile(dir, path) });
-
+// Où va le livrable : sa catégorie, le nom à mettre dans son titre, et le dossier de ses fichiers.
+async function placeFor(type, data, project, pc) {
+  if (!project) {
+    const subject = subjectOf(data);
+    return { category: null, subject, folder: `Notes/${safeName(subject).replace(/[. ]+$/, '')}` };
+  }
   const annexName = annexOf(data);
   const category = annexName
     ? await ensureCategory(project, findAnnex(annexName), `Annexe - ${annexName}`)
     : await ensureCategory(project, (c) => type.same.test(norm(c.name)), type.category);
   const annex = annexName && category.name.replace(/^\s*annexe\s*-\s*/i, '').trim();
   const folder = [await pc.projectDir(project.id), annex && safeName(annex), type.folder || safeName(annex ? type.category : category.name)].filter(Boolean).join('/');
+  return { category, subject: annex || shortName(project), folder };
+}
+
+async function receive(dir, name, text, pc) {
+  const data = parse(text);
+  const id = await idFor(`${name}\n${text}`);
+  if (await db.get('notes', id)) return null; // déjà importé, même si tu l'as supprimé depuis
+  const { type } = data;
+  const project = data.projet === null ? null : await findProject(data.projet);
+  if (type.main) return receiveMain(data, project, id);
+  if (type === TYPES.contexte) data.texte = skillText(data.texte, (t) => /^contexte( \d+)? - /.test(t)).body;
+  const files = [];
+  for (const path of data.fichiers) files.push({ path, file: await openFile(dir, path) });
+
+  const { category, subject, folder } = await placeFor(type, data, project, pc);
   // Les images d'une identité graphique sont copiées par archive.js, au nom de la note.
   // Avec une page web, tout reste ensemble : elle peut en avoir besoin.
   const web = files.some((f) => /\.html?$/i.test(f.path));
@@ -226,7 +246,7 @@ async function receive(dir, name, text, pc) {
   const line = (f) => `- ${f.path}${large.includes(f) ? ' (sur le PC seulement : plus de 50 Mo)' : ''}`;
   const listed = type.folder ? files : large;
   if (listed.length) {
-    blocks.push(store.newBlock('h1', { text: `Dossier ${folder.split('/').slice(2).join('/')} sur le PC` }));
+    blocks.push(store.newBlock('h1', { text: `Dossier ${project ? folder.split('/').slice(2).join('/') : folder} sur le PC` }));
     blocks.push(store.newBlock('text', { text: listed.map(line).join('\n') }));
   }
   for (const { file } of joined) {
@@ -234,8 +254,8 @@ async function receive(dir, name, text, pc) {
     const saved = await store.saveFile(new Blob([await file.arrayBuffer()], { type: file.type }), file.name, file.type);
     blocks.push(store.newBlock('file', { fileId: saved.id, name: file.name, size: file.size, mime: file.type }));
   }
-  const title = await nextTitle(type, project, category, annex || shortName(project));
-  const note = await store.createNote({ id, title, blocks, projectId: project.id, categoryId: category.id });
+  const title = await nextTitle(type, project, category, subject);
+  const note = await store.createNote({ id, title, blocks, projectId: project?.id || null, categoryId: category?.id || null });
   await store.syncNoteTasks(note);
   return note;
 }
