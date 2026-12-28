@@ -4,13 +4,13 @@ import { exportNotes, exportEverything, FORMATS, restoreBackup, lastBackup } fro
 import * as store from './store.js';
 import * as lock from './lock.js';
 import { createEditor } from './editor.js';
-import { PROJECT_ICONS, projectIconSVG } from './projicons.js';
+import { ICON_GROUPS, projectIconSVG } from './projicons.js';
 import * as sync from './sync.js';
 import * as archive from './archive.js';
 import { renderBoard, taskSheet, progressBar, isEntering, dueState, lateTasks, dayLabel } from './tasks.js';
 import { renderCalendar, newSession, isDraggingSession } from './calendar.js';
 
-export const APP_VERSION = '2.1.0';
+export const APP_VERSION = '2.2.0';
 
 const NAV = [
   { name: 'notes', label: 'Notes', icon: 'notes' },
@@ -851,10 +851,12 @@ function projectSheet(project = {}) {
       b.style.background = c.value;
       return b;
     }));
-    const iconsEl = h('div', { class: 'icon-grid' }, ...PROJECT_ICONS.map((ic) => h('button', {
-      type: 'button', class: 'icon-choice', title: ic.label, 'aria-label': ic.label, dataset: { key: ic.key }, html: ic.svg,
-      onclick: () => { iconKey = ic.key; paint(); },
-    })));
+    const iconsEl = h('div', { class: 'icon-groups' }, ...ICON_GROUPS.map((g) => h('div', { role: 'group', 'aria-label': `Icônes : ${g.label}` },
+      h('div', { class: 'icon-group-label' }, g.label),
+      h('div', { class: 'icon-grid' }, ...g.icons.map((ic) => h('button', {
+        type: 'button', class: 'icon-choice', title: ic.label, 'aria-label': ic.label, dataset: { key: ic.key }, html: ic.svg,
+        onclick: () => { iconKey = ic.key; paint(); },
+      }))))));
     const close = (v) => { overlay.remove(); resolve(v); };
     const overlay = h('div', { class: 'overlay' },
       h('form', {
