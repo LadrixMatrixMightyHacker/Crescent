@@ -11,6 +11,7 @@ import * as store from './store.js';
 import { deriveKey, randomBytes, toB64, fromB64, makeVerifier, checkVerifier, encryptJSON, decryptJSON, encryptBytes, decryptBytes, ITERATIONS } from './crypto.js';
 import { h, icon, toast, confirmSheet, openDialog, secretInput, revealToggle } from './util.js';
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
+import * as boite from './boite.js';
 
 export const syncBus = new EventTarget();
 
@@ -437,6 +438,16 @@ export async function ready() {
   return configured() && !!(await getSession()) && (await hasKey());
 }
 
+// Un souci avec la boîte en ligne n'empêche jamais tes notes de se synchroniser.
+async function inbox(step) {
+  try {
+    return await step(rest);
+  } catch (err) {
+    console.warn('Boîte en ligne', err);
+    return 0;
+  }
+}
+
 export async function syncNow({ quiet = true } = {}) {
   if (!(await ready())) return;
   if (running) { again = true; return; }
@@ -448,12 +459,14 @@ export async function syncNow({ quiet = true } = {}) {
   setStatus({ busy: true, text: 'Synchronisation…', level: '' });
   try {
     const pulled = await pull();
+    const imported = await inbox(boite.receiveInbox);
     await push();
+    await inbox(boite.emptyInbox);
     await pushFiles();
     const files = await pullFiles();
     lastSync = Date.now();
     setStatus({ busy: false, level: 'ok', text: `Synchronisé à ${timeLabel(lastSync)}` });
-    if (pulled || files) syncBus.dispatchEvent(new Event('pulled'));
+    if (pulled || imported || files) syncBus.dispatchEvent(new Event('pulled'));
     if (!quiet) toast('Synchronisation terminée');
   } catch (err) {
     if (err instanceof KeyChanged) {
@@ -574,6 +587,7 @@ export async function renderSettingsSection(el, rerender) {
   el.replaceChildren(title,
     h('p', { class: `sync-state ${s.level || ''}` }, icon('sync', s.busy ? 'spin' : ''), s.text || 'Prête'),
     s.level === 'error' && s.error ? h('p', { class: 'muted small' }, `Détail : ${s.error}`) : '',
+    boite.pending().length ? h('p', { class: 'sync-state warn' }, `Livrables en attente : ${boite.pending().join(', ')}.`) : '',
     h('p', { class: 'muted' }, `Compte : ${session.user?.email || ''}. Tes notes, projets, photos et fichiers sont chiffrés sur cet appareil avant l’envoi.`),
     h('div', { class: 'row' },
       h('button', { class: 'btn btn-primary', onclick: async () => { await syncNow({ quiet: false }); rerender(); } }, icon('sync'), 'Synchroniser maintenant'),
