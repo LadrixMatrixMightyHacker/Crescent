@@ -104,6 +104,7 @@ async function addNote(raw, source) {
 export async function importAll(root, pc) {
   waiting = [];
   for (const source of SOURCES) await importSource(root, source);
+  await livrables.tidyContexts();
   const base = await openFolder(root, livrables.FOLDER);
   const added = base ? await livrables.receiveAll(base, pc, waiting) : [];
   if (added.length) toast(added.length === 1 ? `Importé : ${store.noteTitle(added[0])}` : `${added.length} livrables importés`, { duration: 6000 });
