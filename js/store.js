@@ -502,7 +502,7 @@ export async function syncNoteTasks(note) {
   changed('task', null);
 }
 
-// Une tâche liée à une note, modifiée depuis Tâches ou le Calendrier : on reporte
+// Une tâche liée à une note, modifiée depuis son projet ou le Calendrier : on reporte
 // le changement dans la note.
 async function pushTaskToNote(task, removed = false) {
   if (!task.noteId) return;
