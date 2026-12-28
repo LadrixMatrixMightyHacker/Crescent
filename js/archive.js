@@ -198,8 +198,10 @@ async function wantedFiles() {
     const base = fileBase(store.noteTitle(n), 'Note');
     const file = { ext: '.txt', content: text, data: async () => `\ufeff${text.replace(/\n/g, '\r\n')}` };
     const dir = dirOf.get(n.projectId);
-    if (!dir) wanted.push({ ...file, key: `note:${n.id}`, dir: 'Notes', base });
-    else if (n.role === 'main') wanted.push({ ...file, key: `pnote:${n.id}`, dir, base: fileBase(`Note principale - ${base}`, 'Note principale') });
+    if (!dir) {
+      wanted.push({ ...file, key: `note:${n.id}`, dir: 'Notes', base });
+      if (isGraphic(n)) wanted.push(...await wantedImages(n, 'Notes', base));
+    } else if (n.role === 'main') wanted.push({ ...file, key: `pnote:${n.id}`, dir, base: fileBase(`Note principale - ${base}`, 'Note principale') });
     else {
       const place = catDir.get(`${n.projectId}/${n.categoryId || ''}`) || catDir.get(`${n.projectId}/`);
       wanted.push({ ...file, key: `pnote:${n.id}`, dir: place, base });
