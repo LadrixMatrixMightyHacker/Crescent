@@ -8,6 +8,8 @@
 //     <catégorie>/             les notes de cette catégorie
 //     Notes sans catégorie/
 //
+// Les images jointes à une « Identité graphique » sont copiées à côté de sa note, à son nom.
+//
 // - Sens unique : Crescent écrit dans le dossier, il n'y relit jamais de données.
 //   Seule exception : les fichiers déposés pour les imports automatiques (voir imports.js
 //   et livrables.js), que les livrables rangent aussi dans le dossier de leur projet.
@@ -19,6 +21,7 @@ import * as db from './db.js';
 import * as store from './store.js';
 import * as sync from './sync.js';
 import { importAll, pending } from './imports.js';
+import { isGraphic, imageExt } from './livrables.js';
 import { noteToText, safeName } from './export.js';
 import { projectWorkbook, generalWorkbook, isLate } from './xlsx.js';
 import { h, icon, toast, confirmSheet } from './util.js';
@@ -143,6 +146,33 @@ function namer() {
   };
 }
 
+// Images d'une note, sans l'aperçu d'un original joint aussi (« planche.jpg » et « planche.png »).
+function noteImages(note) {
+  const stem = (b) => (b.name || '').replace(/\.[^.]+$/, '').toLowerCase();
+  const images = note.blocks.filter((b) => b.fileId && imageExt(b.name, b.type === 'image' ? 'image/jpeg' : b.mime));
+  const originals = new Set(images.filter((b) => b.type === 'file').map(stem));
+  return images.filter((b) => b.type === 'file' || !originals.has(stem(b)));
+}
+
+async function wantedImages(note, dir, base) {
+  const images = noteImages(note);
+  const out = [];
+  for (const b of images) {
+    const f = await db.get('files', b.fileId);
+    const detail = images.length > 1 ? ` - ${safeName((b.name || '').replace(/\.[^.]+$/, ''), 'image').slice(0, 40)}` : '';
+    out.push({
+      key: `image:${note.id}/${b.fileId}`,
+      dir,
+      base: fileBase(base + detail, 'Image'),
+      ext: imageExt(b.name, b.type === 'image' ? 'image/jpeg' : b.mime),
+      content: `${b.fileId}:${f?.blobRev || 0}`,
+      data: async () => f.blob,
+      missing: !f?.blob || !!f.sealed, // pas encore reçue par la synchronisation
+    });
+  }
+  return out;
+}
+
 async function wantedFiles() {
   const wanted = [];
   const dirs = ['Notes', 'Projets'];
@@ -170,7 +200,12 @@ async function wantedFiles() {
     const dir = dirOf.get(n.projectId);
     if (!dir) wanted.push({ ...file, key: `note:${n.id}`, dir: 'Notes', base });
     else if (n.role === 'main') wanted.push({ ...file, key: `pnote:${n.id}`, dir, base: fileBase(`Note principale - ${base}`, 'Note principale') });
-    else wanted.push({ ...file, key: `pnote:${n.id}`, dir: catDir.get(`${n.projectId}/${n.categoryId || ''}`) || catDir.get(`${n.projectId}/`), base });
+    else {
+      const place = catDir.get(`${n.projectId}/${n.categoryId || ''}`) || catDir.get(`${n.projectId}/`);
+      wanted.push({ ...file, key: `pnote:${n.id}`, dir: place, base });
+      const category = projects.find((p) => p.id === n.projectId).categories?.find((c) => c.id === n.categoryId);
+      if (isGraphic(n, category)) wanted.push(...await wantedImages(n, place, base));
+    }
   }
   const next = await store.nextSessions();
   const tasks = (await store.listTasks()).map((t) => ({ ...t, status: store.taskStatus(t, next) }));
@@ -337,6 +372,7 @@ async function disposable() {
   return (key) => {
     const [kind, id] = [key.slice(0, key.indexOf(':')), key.slice(key.indexOf(':') + 1)];
     if (kind === 'note' || kind === 'pnote') return notes.has(id);
+    if (kind === 'image') return notes.has(id.split('/')[0]);
     if (kind === 'project') return id === 'none' ? anyTask : projects.has(id);
     return false;
   };
@@ -465,6 +501,7 @@ async function writeAll(dir, force) {
     const planned = new Set(oldPlan);
     const jobs = [];
     for (const w of wanted) {
+      if (w.missing) continue;
       const cur = index[w.key];
       const sig = await signature(w.content);
       const path = await pickPath(root, w, cur?.path, taken, planned);
@@ -687,7 +724,7 @@ export async function renderSettingsSection(el) {
   const rerender = () => (el.isConnected ? renderSettingsSection(el) : null);
   shown = rerender;
   const title = h('h2', {}, 'Dossier de tes projets sur ton PC');
-  const what = 'Un dossier « Notes » pour tes notes sans projet, et un dossier « Projets » avec un Excel général et un dossier par projet, numéroté selon ton classement (Excel, note principale, un dossier par catégorie), remis à jour à chaque synchronisation tant que Crescent est ouvert sur ton PC.';
+  const what = 'Un dossier « Notes » pour tes notes sans projet, et un dossier « Projets » avec un Excel général et un dossier par projet, numéroté selon ton classement (Excel, note principale, un dossier par catégorie, avec les images des identités graphiques), remis à jour à chaque synchronisation tant que Crescent est ouvert sur ton PC.';
   if (!supported()) {
     el.replaceChildren(title, h('p', { class: 'muted' }, onPhone()
       ? `${what} À activer depuis le PC : ce que tu écris ici y arrivera par la synchronisation.`
