@@ -662,10 +662,10 @@ export async function noteToProject(note) {
 
 /* ---------- Fichiers ---------- */
 
-export async function saveFile(blob, name, mime) {
+export async function saveFile(blob, name, mime, id = uid()) {
   const now = Date.now();
   const file = {
-    id: uid(),
+    id,
     blob,
     name: name || 'fichier',
     mime: mime || blob.type || 'application/octet-stream',
