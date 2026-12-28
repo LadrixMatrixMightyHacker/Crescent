@@ -6,6 +6,8 @@
 //   { "app": "Crescent", "type": "Setup", "projet": "Mist", "annexe": null,
 //     "texte": "…", "fichiers": ["install.ps1", "web/index.html"] }
 //
+// Un livrable sans fichier peut aussi arriver par la boîte en ligne (voir boite.js).
+//
 // Crescent s'occupe du reste, selon la « Fiche d'identité projets » : projet, catégorie,
 // titre, numéro, fichiers joints à la note et rangés dans le dossier du projet.
 //
@@ -163,12 +165,12 @@ function subjectOf(data) {
 // Une note ouverte à l'écran serait réenregistrée par-dessus : on attend.
 const isOpen = (note) => location.hash.includes(note.id);
 
-async function receiveMain(data, project, id) {
+async function receiveMain(data, project, id, toBlocks) {
   const annexName = project ? annexOf(data) : '';
   const short = !project ? subjectOf(data).split(' - ')[0].trim() : annexName || shortName(project);
   const { title, body } = skillText(data.texte, (t) => t.startsWith(`${norm(short)} - `));
   const category = annexName ? await ensureCategory(project, findAnnex(annexName), `Annexe - ${annexName}`) : null;
-  const blocks = textToBlocks(body);
+  const blocks = toBlocks(body);
   const notes = await store.listNotes({ projectId: project?.id });
   const named = (n) => norm(n.title) === norm(short) || norm(n.title).startsWith(`${norm(short)} - `);
   const note = notes.find((n) => (!project ? named(n) : category ? n.categoryId === category.id && named(n) : n.role === 'main'));
@@ -218,17 +220,29 @@ async function placeFor(type, data, project, pc) {
     ? await ensureCategory(project, findAnnex(annexName), `Annexe - ${annexName}`)
     : await ensureCategory(project, (c) => type.same.test(norm(c.name)), type.category);
   const annex = annexName && category.name.replace(/^\s*annexe\s*-\s*/i, '').trim();
-  const folder = [await pc.projectDir(project.id), annex && safeName(annex), type.folder || safeName(annex ? type.category : category.name)].filter(Boolean).join('/');
+  const folder = pc && [await pc.projectDir(project.id), annex && safeName(annex), type.folder || safeName(annex ? type.category : category.name)].filter(Boolean).join('/');
   return { category, subject: annex || shortName(project), folder };
 }
 
-async function receive(dir, name, text, pc) {
-  const data = parse(text);
-  const id = await idFor(`${name}\n${text}`);
+// Un dépôt de la boîte en ligne. Renvoie la note, ou null si elle est déjà là.
+// Les blocs ont toujours les mêmes identifiants : si deux appareils importent le même dépôt,
+// ils obtiennent la même note, et non deux versions en conflit.
+export async function receiveOnline(row) {
+  const data = parse(JSON.stringify(row.livrable));
+  if (data.fichiers.length) throw new Waiting('ses fichiers doivent passer par le PC');
+  return receive(data, await idFor(`en ligne\n${row.id}`), { stable: true });
+}
+
+// La raison d'une attente, ou null pour une vraie erreur.
+export const waitingReason = (err) => (err instanceof Waiting ? err.message : null);
+
+// dir, pc : le dossier du dépôt et celui du PC, absents pour un dépôt en ligne.
+async function receive(data, id, { dir, pc, stable = false }) {
   if (await db.get('notes', id)) return null; // déjà importé, même si tu l'as supprimé depuis
   const { type } = data;
+  const toBlocks = (text) => textToBlocks(text).map((b, i) => (stable ? { ...b, id: `${id}-${i}` } : b));
   const project = data.projet === null ? null : await findProject(data.projet);
-  if (type.main) return receiveMain(data, project, id);
+  if (type.main) return receiveMain(data, project, id, toBlocks);
   if (type === TYPES.contexte) data.texte = skillText(data.texte, (t) => /^contexte( \d+)? - /.test(t)).body;
   const files = [];
   for (const path of data.fichiers) files.push({ path, file: await openFile(dir, path) });
@@ -240,7 +254,7 @@ async function receive(dir, name, text, pc) {
   const byArchive = (f) => type === TYPES['identite graphique'] && !web && f.file.size <= MAX_JOINED && imageExt(f.path, f.file.type);
   for (const f of files) if (!byArchive(f)) await pc.save(`${folder}/${f.path}`, f.file);
 
-  const blocks = data.texte.trim() ? textToBlocks(data.texte.trim()) : [];
+  const blocks = data.texte.trim() ? toBlocks(data.texte.trim()) : [];
   const joined = files.filter((f) => f.file.size <= MAX_JOINED);
   const large = files.filter((f) => f.file.size > MAX_JOINED);
   const line = (f) => `- ${f.path}${large.includes(f) ? ' (sur le PC seulement : plus de 50 Mo)' : ''}`;
@@ -271,7 +285,7 @@ export async function receiveAll(base, pc, waiting) {
     try {
       const manifest = await readManifest(dir);
       if (!manifest || seen[dir.name] === manifest.stamp) continue;
-      const note = await receive(dir, dir.name, manifest.text, pc);
+      const note = await receive(parse(manifest.text), await idFor(`${dir.name}\n${manifest.text}`), { dir, pc });
       if (note) added.push(note);
       seen[dir.name] = manifest.stamp;
       await db.put('meta', { key: 'livrablesSeen', value: seen });

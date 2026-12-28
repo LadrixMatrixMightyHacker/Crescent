@@ -10,7 +10,7 @@ import * as archive from './archive.js';
 import { renderBoard, taskSheet, progressBar, isEntering, dueState, lateTasks, dayLabel } from './tasks.js';
 import { renderCalendar, newSession, isDraggingSession } from './calendar.js';
 
-export const APP_VERSION = '2.0.0';
+export const APP_VERSION = '2.1.0';
 
 const NAV = [
   { name: 'notes', label: 'Notes', icon: 'notes' },
