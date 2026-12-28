@@ -555,7 +555,7 @@ export function createEditor(note, { onBack, onDeleted, onChangeProject, onToPro
           e.preventDefault();
           if (start.value && due.value && start.value > due.value) { err.textContent = 'Le début est après la fin.'; err.hidden = false; return; }
           apply(start.value, due.value);
-          if (start.value || due.value) toast('Visible aussi dans Tâches et dans le Calendrier');
+          if (start.value || due.value) toast(note.projectId ? 'Visible aussi dans les tâches du projet et dans le Calendrier' : 'Visible aussi dans le Calendrier');
         },
       },
       h('h2', {}, 'Dates'),
@@ -564,7 +564,7 @@ export function createEditor(note, { onBack, onDeleted, onChangeProject, onToPro
         h('label', {}, h('span', { class: 'section-label' }, 'Début'), start),
         h('label', {}, h('span', { class: 'section-label' }, 'Fin'), due),
       ),
-      h('p', { class: 'muted small' }, note.projectId ? 'Les cases à cocher d’un projet sont des tâches : elles apparaissent dans Tâches et, avec une échéance, dans le Calendrier.' : 'Avec une date, cette case devient une tâche : elle apparaît dans Tâches et, avec une fin, dans le Calendrier.'),
+      h('p', { class: 'muted small' }, note.projectId ? 'Les cases à cocher d’un projet sont des tâches : elles apparaissent dans sa vue Tâches et dans le Calendrier.' : 'Avec une date, cette case devient une tâche : elle apparaît dans le Calendrier.'),
       err,
       h('div', { class: 'sheet-actions' },
         b.start || b.due ? h('button', { class: 'btn btn-ghost danger-text', type: 'button', onclick: () => apply('', '') }, 'Retirer les dates') : null,
@@ -600,7 +600,7 @@ export function createEditor(note, { onBack, onDeleted, onChangeProject, onToPro
       },
       h('h2', {}, 'Jalon'),
       h('p', { class: 'muted' }, `« ${(nums.get(b.id) || '')} ${b.text.trim()} »`),
-      h('p', { class: 'muted small' }, 'Les titres de niveau 1 de la note principale sont les jalons du projet : ils apparaissent en losange dans le Calendrier et dans Tâches.'),
+      h('p', { class: 'muted small' }, 'Les titres de niveau 1 de la note principale sont les jalons du projet : ils apparaissent en losange dans le Calendrier et dans les tâches du projet.'),
       dates.auto
         ? h('div', { class: 'stack-tight ms-auto' }, h('div', { class: 'section-label' }, 'Dates'), h('p', {}, rangeLabel(dates.start, dates.due)),
           h('p', { class: 'muted small' }, 'Automatiques : du début de la première tâche du jalon à la fin de la dernière.'))

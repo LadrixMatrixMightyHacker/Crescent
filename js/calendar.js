@@ -1,10 +1,10 @@
 // Calendrier : les sessions de travail prévues, et les tâches affectées à chacune.
 // Un petit mois pour choisir le jour, la semaine (le jour seul sur téléphone), et
-// les tâches qui n'ont pas encore de session. Sur ordinateur, on glisse une tâche
+// les tâches qui n'ont pas encore de session. Au-dessus de la semaine, les tâches en retard s'il y en a. Sur ordinateur, on glisse une tâche
 // sur une session ou sur un jour, d'une session à une autre, et une session d'un jour à l'autre.
 import { h, icon, toast, choiceSheet, closeOutside, openDialog, isOpenKey, longDate } from './util.js';
 import * as store from './store.js';
-import { tile, addDays, parseISO, dayLabel, dateChip, dueSign, dueState, taskSheet, toggleDone } from './tasks.js';
+import { tile, addDays, parseISO, dayLabel, dateChip, dueSign, dueState, lateTasks, sessionLabel, taskSheet, toggleDone } from './tasks.js';
 
 const MONTHS = ['Janvier', 'Février', 'Mars', 'Avril', 'Mai', 'Juin', 'Juillet', 'Août', 'Septembre', 'Octobre', 'Novembre', 'Décembre'];
 const WEEKDAY_NAMES = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi', 'Dimanche'];
@@ -244,6 +244,8 @@ export async function newSession(defaults = {}) {
   return s;
 }
 
+const LATE_SHOWN = 5; // au-delà, la semaine serait repoussée trop bas
+let lateOpen = false; // toute la liste des retards
 let pastOpen = false; // jours passés de la semaine en cours, repliés sur ordinateur
 
 function show(iso) {
@@ -264,6 +266,7 @@ export async function renderCalendar(container, { filter, onFilter, header }) {
   const projectList = await store.listProjects();
   const projects = new Map(projectList.map((p) => [p.id, p]));
   const allTasks = await store.listTasks();
+  const inSession = await store.nextSessions();
   if (document.body.dataset.view !== 'calendar' || live.container !== container) return; // on a changé de page entre-temps
   if (filter && !projects.has(filter)) filter = undefined;
   const byId = new Map(allTasks.map((t) => [t.id, t]));
@@ -396,8 +399,31 @@ export async function renderCalendar(container, { filter, onFilter, header }) {
     pastDays.length ? pastLine() : null,
     ...days.map(dayEl));
 
+  /* Tâches en retard, tous projets confondus : rien du tout s'il n'y en a pas */
+  const late = lateTasks(allTasks, projectList);
+  const lateRow = (t) => {
+    const p = projects.get(t.projectId);
+    const session = inSession.get(t.id);
+    const row = h('div', { class: 'cal-late-row', dataset: { id: t.id }, draggable: 'true' },
+      h('button', { class: 'task-check', type: 'button', title: 'Faite', 'aria-label': `Marquer comme faite : ${t.title}`, onclick: () => toggleDone(t, refresh) }, icon('check')),
+      h('button', { class: 'cal-wait-main', type: 'button', title: 'Ouvrir la tâche', onclick: async () => { if (await taskSheet(t)) refresh(); } },
+        h('span', { class: 'cal-wait-title' }, t.title || 'Sans titre'), dateChip(t),
+        session ? h('span', { class: 'chip', title: 'Prochaine session' }, icon('clock'), h('span', { class: 'sr-only' }, 'Session : '), sessionLabel(session)) : null),
+      p ? h('span', { title: p.name }, tile(p, 'mini')) : null,
+      session ? null : h('button', { class: 'btn cal-plan', type: 'button', 'aria-label': `Planifier : ${t.title}`, onclick: () => planTask(t) }, 'Planifier'));
+    draggable(row, 'task', t.id, session?.id);
+    return row;
+  };
+  const lateEl = late.length ? h('section', { class: 'panel cal-late' },
+    h('div', { class: 'cal-waiting-head' }, h('h2', {}, 'En retard', h('span', { class: 'count' }, String(late.length))),
+      late.length > LATE_SHOWN ? h('button', { class: 'cal-fold-all', type: 'button', 'aria-expanded': String(lateOpen), onclick: async () => {
+        lateOpen = !lateOpen;
+        await refresh();
+        container.querySelector('.cal-late .cal-fold-all')?.focus({ preventScroll: true });
+      } }, lateOpen ? 'Voir moins' : 'Tout voir') : null),
+    ...(lateOpen ? late : late.slice(0, LATE_SHOWN)).map(lateRow)) : null;
+
   /* Tâches sans session à venir */
-  const inSession = await store.nextSessions();
   const closedIds = new Set(projectList.filter(store.isClosed).map((p) => p.id));
   const place = new Map(store.workProjects(projectList).map((p, i) => [p.id, i]));
   const at = (t) => place.get(t.projectId) ?? 1e9;
@@ -432,7 +458,7 @@ export async function renderCalendar(container, { filter, onFilter, header }) {
   const listTop = container.querySelector('.cal-wait-list')?.scrollTop || 0;
   const pageTop = container.scrollTop;
   container.replaceChildren(h('div', { class: 'page cal-page' }, header(() => newSession()),
-    h('div', { class: 'cal-layout' }, h('div', { class: 'cal-side' }, monthEl, waitEl), weekEl)));
+    h('div', { class: 'cal-layout' }, h('div', { class: 'cal-side' }, monthEl, waitEl), h('div', { class: 'cal-main' }, lateEl, weekEl))));
   container.scrollTop = pageTop;
   const waitList = container.querySelector('.cal-wait-list');
   if (waitList) waitList.scrollTop = listTop;
