@@ -1,4 +1,4 @@
-// Boîte de réception en ligne : Claude y dépose un livrable sans fichier, même PC éteint.
+// Boîte de réception en ligne : Claude y dépose un livrable, avec ses fichiers, même PC éteint.
 // Crescent le prend, sur n'importe quel appareil synchronisé, puis vide la boîte.
 //
 // Le texte y est lisible par le serveur tant que Crescent n'est pas passé. Ensuite, la note est
@@ -16,6 +16,11 @@ export const pending = () => waiting;
 const done = async () => (await db.get('meta', DONE))?.value || [];
 const label = (l) => [l?.type || 'Livrable', l?.projet || l?.sujet].filter(Boolean).join(' - ');
 
+async function download(rest, id, numero) {
+  const r = await rest(`rpc/lire_fichier?livrable=${id}&numero=${numero}`, { headers: { Accept: 'application/octet-stream' } });
+  return r.arrayBuffer();
+}
+
 // À appeler juste après une réception : Crescent connaît alors tes projets et tes notes à jour.
 export async function receiveInbox(rest) {
   const rows = await (await rest('rpc/prendre_livrables', { method: 'POST', body: '{}' })).json();
@@ -24,7 +29,7 @@ export async function receiveInbox(rest) {
   const added = [];
   for (const row of rows) {
     try {
-      const note = await receiveOnline(row);
+      const note = await receiveOnline(row, (numero) => download(rest, row.id, numero));
       if (note) added.push(note);
       await db.put('meta', { key: DONE, value: [...new Set([...await done(), row.id])] });
     } catch (err) {

@@ -461,8 +461,8 @@ export async function syncNow({ quiet = true } = {}) {
     const pulled = await pull();
     const imported = await inbox(boite.receiveInbox);
     await push();
-    await inbox(boite.emptyInbox);
     await pushFiles();
+    await inbox(boite.emptyInbox);
     const files = await pullFiles();
     lastSync = Date.now();
     setStatus({ busy: false, level: 'ok', text: `Synchronisé à ${timeLabel(lastSync)}` });
