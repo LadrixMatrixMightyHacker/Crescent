@@ -123,9 +123,10 @@ $$;
 revoke all on function public.prendre_livrables() from public, anon;
 grant execute on function public.prendre_livrables() to authenticated;
 
-create or replace function public.lire_fichier(livrable uuid, numero integer) returns bytea
+-- En base64 : l'API de Supabase ne renvoie pas un fichier brut.
+create or replace function public.lire_fichier(livrable uuid, numero integer) returns text
 language sql stable security invoker set search_path = '' as $$
-  select f.contenu from public.livrables_fichiers f where f.livrable_id = lire_fichier.livrable and f.numero = lire_fichier.numero
+  select translate(encode(f.contenu, 'base64'), E'\n', '') from public.livrables_fichiers f where f.livrable_id = lire_fichier.livrable and f.numero = lire_fichier.numero
 $$;
 revoke all on function public.lire_fichier(uuid, integer) from public, anon;
 grant execute on function public.lire_fichier(uuid, integer) to authenticated;

@@ -5,6 +5,7 @@
 // chiffrée comme les autres.
 import * as db from './db.js';
 import * as store from './store.js';
+import { fromB64 } from './crypto.js';
 import { receiveOnline, waitingReason } from './livrables.js';
 import { toast } from './util.js';
 
@@ -17,8 +18,8 @@ const done = async () => (await db.get('meta', DONE))?.value || [];
 const label = (l) => [l?.type || 'Livrable', l?.projet || l?.sujet].filter(Boolean).join(' - ');
 
 async function download(rest, id, numero) {
-  const r = await rest(`rpc/lire_fichier?livrable=${id}&numero=${numero}`, { headers: { Accept: 'application/octet-stream' } });
-  return r.arrayBuffer();
+  const r = await rest(`rpc/lire_fichier?livrable=${id}&numero=${numero}`);
+  return fromB64(await r.json());
 }
 
 // À appeler juste après une réception : Crescent connaît alors tes projets et tes notes à jour.
