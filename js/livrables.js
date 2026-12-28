@@ -31,6 +31,19 @@ const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g,
 const shortName = (project) => project.name.split(' - ')[0].trim();
 const isAnnex = (category) => /^annexe\s*-/.test(norm(category.name));
 
+const IMAGES = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/webp': '.webp', 'image/gif': '.gif', 'image/svg+xml': '.svg', 'image/avif': '.avif', 'image/bmp': '.bmp' };
+
+// L'extension d'une image, ou '' si ce n'en est pas une.
+export function imageExt(name, mime) {
+  const m = /\.(png|jpe?g|webp|gif|svg|avif|bmp)$/i.exec(name || '');
+  return m ? m[0].toLowerCase() : IMAGES[mime] || '';
+}
+
+// Une note d'identité graphique : archive.js copie ses images sur le PC.
+export function isGraphic(note, category) {
+  return TYPES['identite graphique'].same.test(norm(category?.name)) || /^identite graphique\b/.test(norm(note.title));
+}
+
 // Un livrable qui ne peut pas entrer pour l'instant : la raison est affichée dans Réglages.
 class Waiting extends Error {}
 
@@ -126,7 +139,11 @@ async function receive(dir, name, text, pc) {
     : await ensureCategory(project, (c) => type.same.test(norm(c.name)), type.category);
   const annex = annexName && category.name.replace(/^\s*annexe\s*-\s*/i, '').trim();
   const folder = [await pc.projectDir(project.id), annex && safeName(annex), type.folder || safeName(annex ? type.category : category.name)].filter(Boolean).join('/');
-  for (const f of files) await pc.save(`${folder}/${f.path}`, f.file);
+  // Les images d'une identité graphique sont copiées par archive.js, au nom de la note.
+  // Avec une page web, tout reste ensemble : elle peut en avoir besoin.
+  const web = files.some((f) => /\.html?$/i.test(f.path));
+  const byArchive = (f) => type === TYPES['identite graphique'] && !web && f.file.size <= MAX_JOINED && imageExt(f.path, f.file.type);
+  for (const f of files) if (!byArchive(f)) await pc.save(`${folder}/${f.path}`, f.file);
 
   const blocks = data.texte.trim() ? textToBlocks(data.texte.trim()) : [];
   const joined = files.filter((f) => f.file.size <= MAX_JOINED);
@@ -138,7 +155,8 @@ async function receive(dir, name, text, pc) {
     blocks.push(store.newBlock('text', { text: listed.map(line).join('\n') }));
   }
   for (const { file } of joined) {
-    const saved = await store.saveFile(file.slice(0, file.size, file.type), file.name, file.type);
+    // Une vraie copie : la note garde son fichier même si le dépôt est effacé ensuite.
+    const saved = await store.saveFile(new Blob([await file.arrayBuffer()], { type: file.type }), file.name, file.type);
     blocks.push(store.newBlock('file', { fileId: saved.id, name: file.name, size: file.size, mime: file.type }));
   }
   const title = await nextTitle(type, project, category, annex || shortName(project));
