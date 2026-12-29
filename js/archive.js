@@ -1,10 +1,9 @@
 // Archivage automatique dans un dossier du PC (Chrome ou Edge sur ordinateur) :
-// les notes en .txt et un classeur Excel par projet.
+// les notes en .txt, rangées par projet.
 //
 // Le dossier choisi/
 //   Notes/                     les notes sans projet
-//   Projets/Tous les projets.xlsx   Gantt et tâches de tous les projets
-//   Projets/<rang> - <projet>/          l'Excel (Gantt et tâches) et la note principale
+//   Projets/<rang> - <projet>/          la note principale
 //     <catégorie>/             les notes de cette catégorie
 //     Notes sans catégorie/
 //
@@ -23,7 +22,6 @@ import * as sync from './sync.js';
 import { importAll, pending } from './imports.js';
 import { isGraphic, imageExt } from './livrables.js';
 import { noteToText, safeName } from './export.js';
-import { projectWorkbook, generalWorkbook, isLate } from './xlsx.js';
 import { h, icon, toast, confirmSheet } from './util.js';
 
 // Sous-dossiers créés par d'anciennes versions.
@@ -123,14 +121,20 @@ async function signature(text) {
   return [...new Uint8Array(d).slice(0, 12)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+// homes : le dossier de chaque projet, pour le suivre quand son nom ou son rang change. Avant la 2.5,
+// c'était celui de son fichier Excel.
 async function readIndex(root) {
   try {
     const j = JSON.parse(await (await (await root.getFileHandle(INDEX)).getFile()).text());
-    if (j?.app === 'Crescent' && j.files) return { files: j.files, dirs: j.dirs || [], moves: j.moves || [], plan: j.plan || [] };
+    if (j?.app === 'Crescent' && j.files) {
+      const homes = j.homes || Object.fromEntries(Object.entries(j.files).filter(([k]) => k.startsWith('project:'))
+        .map(([k, f]) => [k.slice('project:'.length), split(f.path)[0].join('/')]));
+      return { files: j.files, dirs: j.dirs || [], moves: j.moves || [], plan: j.plan || [], homes };
+    }
   } catch (err) {
     if (err.name !== 'NotFoundError' && !(err instanceof SyntaxError)) throw err;
   }
-  return { files: {}, dirs: [], moves: [], plan: [] };
+  return { files: {}, dirs: [], moves: [], plan: [], homes: {} };
 }
 
 /* ---------- Ce qui doit être dans le dossier ---------- */
@@ -208,24 +212,6 @@ async function wantedFiles() {
       const category = projects.find((p) => p.id === n.projectId).categories?.find((c) => c.id === n.categoryId);
       if (isGraphic(n, category)) wanted.push(...await wantedImages(n, place, base));
     }
-  }
-  const next = await store.nextSessions();
-  const tasks = (await store.listTasks()).map((t) => ({ ...t, status: store.taskStatus(t, next) }));
-  const facts = (project, list) => [
-    project && [project.name, project.color, project.state, project.categories],
-    list.map((t) => [t.id, t.title, t.status, t.start, t.due, t.notes, !!t.milestone, t.milestoneId, t.categoryId, t.doneAt, isLate(t)]),
-  ];
-  for (const p of projects) {
-    const dir = dirOf.get(p.id);
-    const list = tasks.filter((t) => t.projectId === p.id);
-    wanted.push({ key: `project:${p.id}`, dir, base: nameOf.get(p.id), ext: '.xlsx', content: JSON.stringify(facts(p, list)), data: () => projectWorkbook(p, list) });
-  }
-  if (projects.length || tasks.length) {
-    wanted.push({
-      key: 'all:', dir: 'Projets', base: 'Tous les projets', ext: '.xlsx',
-      content: JSON.stringify([...ranked, null].map((p) => facts(p, tasks.filter((t) => (t.projectId || null) === (p?.id || null))))),
-      data: () => generalWorkbook(ranked, tasks),
-    });
   }
   return { wanted, dirs, dirOf };
 }
@@ -369,13 +355,15 @@ async function moveLeftovers(src, openDst, path, ours, made, stuck, onFile) {
 // Ce qui n'est plus voulu : effaçable seulement si Crescent en connaît la raison.
 async function disposable() {
   const notes = new Set((await db.getAll('notes')).map((n) => n.id));
-  const projects = new Set((await db.getAll('projects')).filter((p) => p.deleted).map((p) => p.id));
+  const projects = new Set((await db.getAll('projects')).map((p) => p.id));
   const anyTask = (await db.getAll('tasks')).length > 0;
   return (key) => {
     const [kind, id] = [key.slice(0, key.indexOf(':')), key.slice(key.indexOf(':') + 1)];
     if (kind === 'note' || kind === 'pnote') return notes.has(id);
     if (kind === 'image') return notes.has(id.split('/')[0]);
+    // Fichiers Excel d'avant la 2.5 : Crescent n'en écrit plus.
     if (kind === 'project') return id === 'none' ? anyTask : projects.has(id);
+    if (kind === 'all') return anyTask || projects.size > 0;
     return false;
   };
 }
@@ -452,7 +440,7 @@ async function clearOld(dir, name, known) {
 
 async function writeAll(dir, force) {
   const { root, old } = await locate(dir);
-  const { files: index, dirs: oldDirs, moves, plan: oldPlan } = await readIndex(root);
+  const { files: index, dirs: oldDirs, moves, plan: oldPlan, homes } = await readIndex(root);
   const present = await presentFiles(root, index);
   const made = new Set(oldDirs); // dossiers créés par Crescent
   const taken = new Set(Object.values(index).map((f) => f.path.toLowerCase()));
@@ -461,7 +449,7 @@ async function writeAll(dir, force) {
   let plan = oldPlan;
   let written = 0;
   let touched = false;
-  const saveIndex = () => writeFile(root, INDEX, JSON.stringify({ app: 'Crescent', files: index, dirs: [...made], moves, plan }, null, 1));
+  const saveIndex = () => writeFile(root, INDEX, JSON.stringify({ app: 'Crescent', files: index, dirs: [...made], moves, plan, homes }, null, 1));
   const attempt = async (path, fn) => {
     try {
       await fn();
@@ -477,9 +465,11 @@ async function writeAll(dir, force) {
     const { wanted, dirs, dirOf } = await wantedFiles();
     // Projets dont le dossier change de nom (rang ou titre).
     for (const [id, to] of dirOf) {
-      const file = index[`project:${id}`];
-      const from = file && split(file.path)[0].join('/');
-      if (from && from !== to && !moves.some((m) => m.id === id && m.from === from)) moves.push({ id, from });
+      const from = homes[id];
+      if (from === to) continue;
+      if (from && !moves.some((m) => m.id === id && m.from === from)) moves.push({ id, from });
+      homes[id] = to;
+      touched = true;
     }
     // D'abord effacer : une note verrouillée ne doit pas laisser de copie lisible.
     const keep = new Set(wanted.map((w) => w.key));
@@ -599,11 +589,10 @@ async function writeAll(dir, force) {
 // sous le même nom part dans « Anciennes versions » ; il n'est jamais effacé.
 async function importTarget(dir) {
   const { root } = await locate(dir);
-  const { files } = await readIndex(root);
+  const { homes } = await readIndex(root);
   return {
     async projectDir(id) {
-      const file = files[`project:${id}`];
-      return file ? split(file.path)[0].join('/') : (await wantedFiles()).dirOf.get(id);
+      return homes[id] || (await wantedFiles()).dirOf.get(id);
     },
     async save(path, file) {
       const [dirs, name] = split(path);
@@ -726,7 +715,7 @@ export async function renderSettingsSection(el) {
   const rerender = () => (el.isConnected ? renderSettingsSection(el) : null);
   shown = rerender;
   const title = h('h2', {}, 'Dossier de tes projets sur ton PC');
-  const what = 'Un dossier « Notes » pour tes notes sans projet, et un dossier « Projets » avec un Excel général et un dossier par projet, numéroté selon ton classement (Excel, note principale, un dossier par catégorie, avec les images des identités graphiques), remis à jour à chaque synchronisation tant que Crescent est ouvert sur ton PC.';
+  const what = 'Un dossier « Notes » pour tes notes sans projet, et un dossier « Projets » avec un dossier par projet, numéroté selon ton classement (note principale, un dossier par catégorie, avec les images des identités graphiques), remis à jour à chaque synchronisation tant que Crescent est ouvert sur ton PC.';
   if (!supported()) {
     el.replaceChildren(title, h('p', { class: 'muted' }, onPhone()
       ? `${what} À activer depuis le PC : ce que tu écris ici y arrivera par la synchronisation.`

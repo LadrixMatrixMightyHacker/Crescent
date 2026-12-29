@@ -352,8 +352,6 @@ export async function addTask(fields) {
   if (!main || main.locked) return { task: await createTask(fields), note: main ? 'locked' : 'none' };
 
   const block = newBlock('check', { text: fields.title, checked: fields.status === 'done' });
-  if (fields.start) block.start = fields.start;
-  if (fields.due) block.due = fields.due;
   if ((fields.categoryId || null) !== (main.categoryId || null) && fields.categoryId) block.categoryId = fields.categoryId;
   const blocks = [...(main.blocks || [])];
   blocks.splice(taskPlace(blocks, fields.milestoneId, block), 0, block);
@@ -399,9 +397,9 @@ export async function listTasks({ projectId } = {}) {
 }
 
 /* ----- Cases à cocher des notes = tâches ----- */
-// Une case à cocher devient une tâche quand la note est dans un projet, ou
-// quand on lui donne une date. La note reste la référence : texte, case cochée
-// et dates. Les notes verrouillées ne créent pas de tâches (elles resteraient
+// Une case à cocher devient une tâche quand la note est dans un projet. La note reste
+// la référence : texte et case cochée. Les dates des tâches (start, due) datent d'avant la 2.5 :
+// elles ne s'affichent plus, mais sont gardées, et une case datée hors projet reste une tâche. Les notes verrouillées ne créent pas de tâches (elles resteraient
 // lisibles en dehors du verrou).
 const noteTaskId = (blockId) => `chk-${blockId}`;
 
@@ -428,20 +426,10 @@ export function sortMilestones(list) {
     || (a.title || '').localeCompare(b.title || ''));
 }
 
-// Un jalon marqué « Fait » n'est vraiment atteint que si toutes ses tâches le
-// sont : des tâches ajoutées ensuite sous ce jalon le rouvrent à l'affichage.
-export function milestoneReached(milestone, tasks) {
-  return milestone.status === 'done'
-    && !tasks.some((t) => !t.milestone && t.milestoneId === milestone.id && t.status !== 'done');
-}
-
-// Dates d'un jalon : du début de sa première tâche à la fin de sa dernière
-// (auto). Sa propre date ne sert que tant qu'aucune de ses tâches n'est datée.
-export function milestoneDates(milestone, tasks) {
+// Date d'un jalon. Il reste ouvert tant qu'une de ses tâches n'est pas faite.
+export function milestoneDate(milestone, tasks) {
   const kids = tasks.filter((t) => !t.milestone && t.milestoneId === milestone.id);
-  const days = kids.flatMap((t) => [t.start, t.due]).filter(Boolean).sort();
-  if (days.length) return { start: days[0], due: days[days.length - 1], auto: true, open: kids.some((t) => t.status !== 'done') };
-  return { start: milestone.start || null, due: milestone.due || null, auto: false, open: milestone.status !== 'done' };
+  return { due: milestone.due || milestone.start || null, open: kids.length ? kids.some((t) => t.status !== 'done') : milestone.status !== 'done' };
 }
 
 // Une fois : relie les cases à cocher déjà présentes à leur jalon.
@@ -585,6 +573,18 @@ export async function nextSessions() {
   const next = new Map();
   for (const s of await listSessions()) if (!isPastSession(s)) for (const id of s.taskIds) if (!next.has(id)) next.set(id, s);
   return next;
+}
+
+// Jours de la première et de la dernière session de chaque tâche, passées ou à venir : { start, due }.
+export async function sessionSpans() {
+  const spans = new Map();
+  for (const s of await listSessions()) {
+    for (const id of s.taskIds) {
+      const cur = spans.get(id);
+      spans.set(id, cur ? { start: s.date < cur.start ? s.date : cur.start, due: s.date > cur.due ? s.date : cur.due } : { start: s.date, due: s.date });
+    }
+  }
+  return spans;
 }
 
 export async function getSession(id) {

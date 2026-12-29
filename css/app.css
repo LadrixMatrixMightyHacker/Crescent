@@ -81,7 +81,6 @@ h1, h2, h3, p { margin: 0; }
 .nav-link.active { background: var(--panel-2); color: var(--text); font-weight: 600; }
 .late-count { color: var(--late); font-size: 15px; font-weight: 600; }
 .nav-link .count { color: var(--muted); font-size: 15px; font-weight: 400; }
-.nav-link .soon { font-size: 12px; color: var(--muted); border: 1px solid var(--line-2); border-radius: 99px; padding: 1px 8px; font-weight: 400; }
 .sidebar-section { padding: 10px 14px 0; display: flex; flex-direction: column; gap: 10px; }
 .section-label { color: var(--muted); font-size: 14px; }
 .sidebar-bottom { margin-top: auto; }
@@ -571,36 +570,12 @@ a.card:hover, .project-card:hover { border-color: var(--line-2); background: #12
 .reveal input { width: 16px; height: 16px; accent-color: currentColor; }
 
 /* ---------- Tâches ---------- */
-.tasks-page { max-width: 1400px; }
 .ptile.mini { width: 18px; height: 18px; border-radius: 5px; }
 .progress-line { display: flex; align-items: center; gap: 10px; margin: 6px 0 14px; }
 .project-card .progress-line { margin: 8px 0 0; }
 .progress { position: relative; flex: 1; min-width: 80px; max-width: 260px; height: 6px; border-radius: 99px; background: var(--line); overflow: hidden; }
 .progress-fill { position: absolute; inset: 0 auto 0 0; border-radius: 99px; background: var(--pc, var(--done)); }
-.board-hint { margin-bottom: 14px; }
-.board { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; align-items: start; }
-.board-tabs, .board-tabs.segmented { display: none; }
-.col { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; min-height: 160px; transition: border-color 0.15s; }
-.col.over { border-color: var(--muted); background: #121214; }
-.col-head { display: flex; align-items: center; gap: 10px; padding: 2px 4px 12px; }
-.col-head h2 { font-size: 16px; font-weight: 600; }
-.col-head .count, .board-tabs .count { color: var(--muted); font-size: 14px; }
-.board-tabs .active .count { color: var(--text); }
-.col-list { display: flex; flex-direction: column; gap: 10px; min-height: 8px; }
-.quick-add {
-  width: 100%; margin-top: 10px; height: 42px; padding: 0 12px; border-radius: 12px;
-  border: 1px dashed var(--line-2); background: transparent; color: var(--text); outline: none; font-size: 15px;
-}
-.quick-add::placeholder { color: var(--muted); }
-.quick-add:focus { border-style: solid; border-color: var(--muted); }
-.task-card {
-  display: flex; align-items: flex-start; gap: 10px; padding: 12px; border-radius: 12px;
-  background: var(--panel-2); border: 1px solid var(--line); cursor: pointer;
-}
-.task-card:hover { border-color: var(--line-2); }
-.task-card:focus-visible, .cal-session:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.task-card.dragging { opacity: 0.4; }
-.task-card.done .task-title { color: var(--muted); text-decoration: line-through; }
+.cal-session:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .task-check {
   flex: none; width: 22px; height: 22px; margin-top: 1px; border-radius: 99px; border: 1.5px solid var(--faint);
   display: inline-flex; align-items: center; justify-content: center; color: transparent;
@@ -610,26 +585,11 @@ a.card:hover, .project-card:hover { border-color: var(--line-2); background: #12
 .task-check .icon { width: 14px; height: 14px; }
 .task-check:hover { border-color: var(--done); color: var(--done); }
 .task-check.on { background: var(--done); border-color: var(--done); color: #0b1a10; }
-.task-body { flex: 1; min-width: 0; }
-.task-title { font-size: 15px; line-height: 1.35; overflow-wrap: anywhere; }
-.task-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
-.task-meta:empty { display: none; }
-.task-meta .chip { font-size: 12px; }
-.task-meta .chip .icon { width: 13px; height: 13px; }
-/* Une date normale est du texte ; seules les dates qui pressent ont un fond. */
-.task-card .date-chip, .task-card .project-chip, .task-card .session-chip { background: none; padding-left: 0; }
-.task-card .date-chip:is(.late, .today) { padding-left: 8px; }
 .due-sign { font-weight: 700; }
 /* Le texte réservé aux lecteurs d'écran reste dans sa pastille : sinon il allonge la page. */
-.date-chip, .ms-date-chip, .check-date, .due-flag, .late-count { position: relative; }
-.ms-date-chip .due-sign { margin-right: 4px; }
+.date-chip, .check-date, .late-count { position: relative; }
 .date-chip.late { color: var(--late); background: rgba(240, 128, 111, 0.12); }
-.task-card .date-chip.late { background: rgba(240, 128, 111, 0.12); }
-.task-card .date-chip.today { background: rgba(229, 184, 75, 0.12); }
 .date-chip.today { color: var(--today); background: rgba(229, 184, 75, 0.12); }
-.date-chip.soon { color: var(--text); }
-.btn.task-start { flex: none; margin-left: auto; height: 32px; padding: 0 10px; border-radius: 10px; font-size: 13px; position: relative; }
-.btn.task-start::before { content: ''; position: absolute; inset: -6px; } /* zone de toucher plus grande que le bouton */
 .segmented { display: flex; background: var(--bg); border: 1px solid var(--line-2); border-radius: 12px; padding: 3px; gap: 3px; }
 .segmented button, .segmented a { flex: 1; height: 38px; border-radius: 9px; color: var(--muted); font-size: 14px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
 .segmented button.active, .segmented a.active { background: var(--line-2); color: var(--text); font-weight: 600; }
@@ -638,23 +598,11 @@ select.field {
   appearance: none; -webkit-appearance: none; padding-right: 38px; text-overflow: ellipsis;
   background: var(--bg) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%239b9ba2' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 12px center / 18px;
 }
-.date-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.date-row label { display: flex; flex-direction: column; gap: 6px; }
 .sheet-actions .grow { flex: 1; }
 .danger-text, .late-text { color: var(--late); }
-.today-tasks .today-group { display: flex; flex-direction: column; gap: 8px; margin-bottom: 18px; }
-.today-tasks .today-group.late .section-label { color: var(--late); }
-.today-tasks .panel-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; }
 
 @media (max-width: 899px) {
-  .board-tabs, .board-tabs.segmented { display: flex; margin-bottom: 12px; }
-  .board { grid-template-columns: minmax(0, 1fr); } /* sans le 0, un long nom de projet élargit la page */
-  .board .col { display: none; padding: 0; background: none; border: 0; min-height: 0; }
-  .board .col.show { display: block; }
-  .board .col-head { display: none; }
-  .task-card { padding: 14px 12px; }
   .task-check { width: 26px; height: 26px; }
-  body[data-view='tasks'] .fab { display: inline-flex; }
 }
 
 /* ---------- Sauvegarde ---------- */
@@ -684,8 +632,6 @@ select.field {
 .project-header .project-title { flex: 1; min-width: 0; }
 .project-header h1 { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; line-height: 1.2; }
 .project-actions { align-items: center; }
-.view-switch { flex: none; width: 176px; }
-.project-actions .view-switch { flex: 1; width: auto; margin-right: 6px; }
 
 .cat-head {
   display: flex; align-items: center; justify-content: space-between; width: 100%;
@@ -742,18 +688,6 @@ div.cat-head { padding: 0; gap: 2px; }
 .search-row .search { flex: 1; margin: 0; }
 .search-row .back-projects { margin-left: 0; flex: none; }
 .notes-list-pane .backup-reminder { margin: 0 4px 12px; }
-.board.many { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(280px, 1fr); overflow-x: auto; padding-bottom: 8px; }
-.board-summary { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin: 0 0 14px; }
-.board-summary .progress-line { margin: 0; flex: 1; min-width: 220px; }
-.mode-bar { width: 280px; }
-.mode-bar button { height: 32px; }
-.board-tabs.scroll { overflow-x: auto; scrollbar-width: none; }
-.board-tabs.scroll button { flex: none; padding: 0 14px; }
-@media (max-width: 899px) {
-  .board.many { grid-auto-flow: row; grid-auto-columns: auto; grid-template-columns: minmax(0, 1fr); overflow: visible; }
-  .mode-bar { width: 100%; }
-  .mode-bar button { height: 40px; }
-}
 .stack-tight { display: flex; flex-direction: column; gap: 6px; }
 .stack-tight[hidden] { display: none; }
 .block-heading.is-milestone { display: flex; align-items: baseline; gap: 10px; }
@@ -763,35 +697,6 @@ div.cat-head { padding: 0; gap: 2px; }
 .ms-diamond { font-size: 12px; line-height: 1; }
 .ms-date.set .ms-diamond { color: var(--today); }
 .block-heading.ms-done .ms-date { color: var(--done); }
-
-/* Jalons dans le tableau des tâches */
-.mode-bar { width: auto; }
-.mode-bar button { padding: 0 14px; }
-.ms-group-head {
-  display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; padding: 4px 4px 0;
-  font-size: 13px; font-weight: 600; color: var(--text); background: none; border: 0;
-}
-.ms-group-head:not(:first-child) { margin-top: 8px; }
-.ms-group-head .ms-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ms-group-head.plain .ms-name { color: var(--muted); }
-.ms-group-head .count { color: var(--muted); font-weight: 500; }
-button.ms-group-head:hover .ms-name { text-decoration: underline; text-underline-offset: 3px; }
-.msd { color: var(--today); font-size: 11px; line-height: 1; flex: none; }
-.ms-date-chip { font-size: 12px; color: var(--muted); font-weight: 500; flex: none; }
-.ms-date-chip.late { color: var(--late); }
-.ms-date-chip.today, .ms-date-chip.soon { color: var(--today); }
-.reached .msd { color: var(--done); }
-.ms-group-head.reached .ms-name { color: var(--muted); text-decoration: line-through; }
-.mode-bar button, .board-tabs button { white-space: nowrap; }
-
-.gfold { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; margin-left: -6px; border-radius: 6px; color: var(--muted); background: none; border: 0; cursor: pointer; }
-.gfold:hover { background: var(--panel-2); color: var(--text); }
-.gfold .icon, .gfold svg { width: 10px; height: 10px; transition: transform 0.15s; }
-.gfold.closed svg { transform: rotate(-90deg); }
-@media (pointer: coarse) {
-  .gfold { width: 30px; height: 30px; margin-left: -10px; margin-right: -4px; }
-  .gfold .icon, .gfold svg { width: 12px; height: 12px; }
-}
 
 /* ---------- 1.0 : états des projets et classement ---------- */
 .ptile { position: relative; }
@@ -828,75 +733,9 @@ button.state-chip { cursor: pointer; }
 .project-card:is(.st-termine, .st-abandonne) .ptile > svg { opacity: 0.5; }
 .project-card:is(.st-termine, .st-abandonne) h3 { color: var(--muted); }
 
-/* ---------- 1.0.3 : tâches par jalon en liste, fiche de tâche sur téléphone ---------- */
-.ms-list { display: flex; flex-direction: column; gap: 14px; max-width: 980px; }
-.ms-list .col { min-height: 0; padding: 10px 14px; }
-.ms-list-head { display: flex; align-items: center; gap: 6px; }
-.ms-list-head .gfold { margin: 0; width: 32px; height: 32px; }
-.ms-list-head .ms-group-head { flex: 1; min-width: 0; min-height: 36px; margin: 0; padding: 0 4px 0 0; font-size: 16px; }
-.ms-list .col-list { gap: 0; }
-.ms-list .task-card { align-items: center; padding: 10px 4px; background: none; border: 0; border-top: 1px solid var(--line); border-radius: 0; }
-.ms-list .task-card:focus-visible { outline-offset: -2px; }
-.ms-list .task-card:hover, .ms-list .task-card:focus-visible { background: var(--panel-2); }
-.ms-list .task-check { margin-top: 0; }
-.ms-list .quick-add { margin-top: 0; padding: 0 4px 0 36px; border: 0; border-top: 1px solid var(--line); border-radius: 0; }
-.ms-list .quick-add:focus { background: var(--panel-2); }
+/* Fiche de tâche sur téléphone */
 .task-sheet > * { flex-shrink: 0; }
-.date-row label, .date-row .field { min-width: 0; }
-@media (min-width: 900px) {
-  .ms-list .task-body { display: flex; align-items: center; gap: 14px; }
-  .ms-list .task-title { flex: 1; min-width: 0; }
-  .ms-list .task-meta { flex: none; margin-top: 0; }
-}
-@media (max-width: 899px) {
-  .ms-list .col { padding: 6px 12px; }
-  .ms-list-head .gfold { width: 40px; height: 44px; margin-left: -8px; }
-  .ms-list-head .ms-group-head { min-height: 44px; }
-  .ms-list-head .ms-name { white-space: normal; }
-  .ms-list .task-card { padding: 12px 0; }
-}
-/* Ligne d'ajout : date et statut en un toucher */
-.quick-more { display: none; }
-.quick.open .quick-more { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding: 10px 0 6px; }
-.quick-chips { display: flex; flex-wrap: wrap; gap: 8px; }
-.quick-chip {
-  position: relative; display: inline-flex; align-items: center; height: 34px; padding: 0 12px; border-radius: 99px;
-  border: 1px solid var(--line-2); color: var(--muted); font-size: 14px; white-space: nowrap; cursor: pointer;
-}
-.quick-chip:hover { color: var(--text); }
-.quick-chip.on { background: var(--accent); color: var(--accent-text); border-color: var(--accent); font-weight: 600; }
-.quick-date:focus-within { outline: 2px solid var(--muted); outline-offset: 2px; }
-.quick-date input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; font-size: 16px; }
-.quick-submit { height: 38px; justify-content: center; }
-.quick-submit:disabled { opacity: 0.4; cursor: default; }
 @media (min-width: 900px) { .ms-list .quick.open .quick-more { padding-left: 36px; } }
-@media (max-width: 899px) {
-  .quick { scroll-margin-bottom: calc(var(--tabbar) + var(--safe-bottom) + 14px); }
-  .quick-chip { height: 40px; padding: 0 14px; }
-  .quick-submit { width: 100%; height: 44px; }
-  body[data-view='tasks']:has(.quick.open) .fab { display: none; }
-}
-
-/* Tâches d'un projet, dans Projets */
-.project-tasks-head .page-title { min-width: 0; }
-.project-tasks-head .page-title > div { min-width: 0; }
-.project-tasks-head h1 { overflow-wrap: anywhere; }
-.project-tasks-head h1 { font-size: 22px; }
-.project-tasks-head { align-items: center; }
-@media (max-width: 899px) {
-  .project-tasks-head { flex-direction: column; align-items: stretch; gap: 12px; }
-  .project-tasks-head .view-switch { flex: 1; }
-  .quick-chip { min-height: 40px; }
-}
-
-.done-ms-link { width: 100%; min-height: 36px; margin-top: 10px; padding: 0 4px; text-align: left; font-size: 13px; color: var(--muted); }
-.done-ms-link:hover { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
-@media (max-width: 899px) {
-  /* Les dates du jalon passent sous son titre, qui garde toute la largeur. */
-  .ms-list-head .ms-group-head { flex-wrap: wrap; row-gap: 2px; padding: 6px 0; }
-  .ms-list-head .ms-name { flex: 1 1 60%; }
-  .ms-list-head .ms-date-chip { order: 1; flex: 1 0 100%; padding-left: 19px; }
-}
 
 /* ---------- Dates dans une note : sur téléphone, sous le texte pour lui laisser toute la largeur ---------- */
 @media (max-width: 899px) {
@@ -910,9 +749,9 @@ button.state-chip { cursor: pointer; }
 /* ---------- 1.4 : Calendrier des sessions de travail ---------- */
 .cal-page { max-width: 1400px; }
 body[data-view='calendar'] .main { scrollbar-gutter: stable; } /* une semaine vide ne décale pas la page */
-.cal-layout { display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: 28px; align-items: start; }
+.cal-layout { display: grid; grid-template-columns: 380px minmax(0, 1fr); gap: 28px; align-items: start; }
 .cal-side { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
-.cal-side .panel { padding: 16px; }
+.cal-layout .panel { padding: 16px; }
 .cal-page h2 { font-size: 17px; font-weight: 600; }
 .cal-month-head, .cal-week-head, .cal-day-head, .cal-waiting-head { display: flex; align-items: center; gap: 8px; }
 .cal-month-head h2, .cal-waiting-head h2 { flex: 1; min-width: 0; }
@@ -960,10 +799,6 @@ body[data-view='calendar'] .main { scrollbar-gutter: stable; } /* une semaine vi
 .cal-past:hover { color: var(--text); background: var(--panel); }
 .cal-past.closed .cat-chev svg { transform: rotate(-90deg); }
 .cal-past .cat-chev .icon { width: 12px; height: 12px; align-items: center; justify-content: center; }
-.due-flag { flex: none; color: var(--muted); line-height: 0; }
-.due-flag.late { color: var(--late); }
-.due-flag.today { color: var(--today); }
-.due-flag .icon { width: 16px; height: 16px; }
 .cal-dues { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
 .cal-dues .chip { max-width: 100%; min-height: 26px; }
 .cal-dues .chip span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -988,7 +823,7 @@ body[data-view='calendar'] .main { scrollbar-gutter: stable; } /* une semaine vi
 .cal-task.done .cal-task-title { color: var(--muted); text-decoration: line-through; }
 
 .cal-main { min-width: 0; }
-.cal-late { margin-bottom: 16px; padding: 14px 16px; }
+.cal-late { margin-bottom: 16px; }
 .cal-late h2 { color: var(--late); }
 .cal-late-row { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 4px 0; border-top: 1px solid var(--line); }
 .cal-late-row .task-check { margin: 0; }
@@ -1019,9 +854,7 @@ body[data-view='calendar'] .main { scrollbar-gutter: stable; } /* une semaine vi
 }
 .time-line :is(input, select, button):focus-visible { outline: 2px solid var(--accent); outline-offset: -4px; border-radius: 8px; }
 .cal-pick .pick-row { flex: none; padding: 8px 6px; }
-.cal-pick-text { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; }
 .cal-pick-title { flex: 1; min-width: 0; font-size: 15px; overflow-wrap: anywhere; }
-.cal-pick .chip { flex: none; font-size: 12px; }
 /* Projets repliables dans les listes de tâches à affecter */
 .cal-fold {
   flex: none; display: flex; align-items: center; gap: 8px; width: 100%; min-height: 38px; padding: 0 6px;
@@ -1034,6 +867,8 @@ body[data-view='calendar'] .main { scrollbar-gutter: stable; } /* une semaine vi
 .cal-fold-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cal-fold .count, .cal-waiting-head .count { color: var(--muted); font-weight: 400; }
 .cal-waiting-head .count { margin-left: 8px; }
+.cal-add { flex: none; width: 36px; height: 36px; margin-right: -8px; }
+.cal-add .icon { width: 18px; height: 18px; }
 .cal-fold-all { flex: none; padding: 6px 0; font-size: 13px; color: var(--muted); }
 .cal-fold-all:hover { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
 .cal-pick-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
@@ -1043,31 +878,34 @@ body[data-view='calendar'] .main { scrollbar-gutter: stable; } /* une semaine vi
   .cal-page .page-header { margin-bottom: 18px; }
   .cal-side { position: sticky; top: 16px; max-height: calc(100vh - 32px); }
   .cal-side .cal-month { flex: none; }
-  .cal-waiting { min-height: 200px; }
-  .cal-wait-list { min-height: 0; overflow-y: auto; }
+  /* La semaine tient sous le mois et défile seule : la liste à planifier peut être longue, on glisse toujours vers un jour. */
+  .cal-side .cal-week { display: flex; flex-direction: column; min-height: 240px; }
+  .cal-side .cal-week > * { flex: none; }
+  .cal-side .cal-week > .cal-days { flex: 0 1 auto; min-height: 0; overflow-y: auto; margin: 0 -8px; }
   .cal-session, .cal-wait, .cal-late-row { cursor: grab; }
   .cal-day.folded { display: none; }
 }
 @media (min-width: 900px) and (max-width: 1199px) {
   .cal-page { padding-left: 24px; padding-right: 24px; }
-  .cal-layout { grid-template-columns: 290px minmax(0, 1fr); gap: 18px; }
+  .cal-layout { grid-template-columns: 310px minmax(0, 1fr); gap: 18px; }
   .cal-week-head { gap: 4px; }
   .cal-week-head .cal-nav { width: 28px; }
   .cal-total { font-size: 14px; }
 }
 @media (max-width: 899px) {
-  /* Le mois, puis le jour choisi, puis les tâches à planifier. */
+  /* Le mois, les retards, le jour choisi, puis les tâches à planifier. */
   .cal-layout { display: flex; flex-direction: column; align-items: stretch; gap: 14px; }
-  .cal-side { display: contents; }
-  .cal-side .panel, .cal-late { padding: 12px; }
+  .cal-side, .cal-main { display: contents; }
+  .cal-layout .panel { padding: 12px; }
+  .cal-late { order: 2; margin-bottom: 0; }
+  .cal-layout .cal-week { order: 3; padding: 0; background: none; border: 0; }
   .cal-month { order: 1; }
-  .cal-main { order: 2; }
   .cal-week-title { flex-direction: column; gap: 0; }
-  .cal-waiting { order: 3; }
+  .cal-waiting { order: 4; }
   .cal-day:not(.selected), .cal-past { display: none; }
   .cal-day { padding: 8px 0 4px; }
   .cal-none { display: block; }
-  .cal-nav { width: 44px; height: 44px; }
+  .cal-nav, .cal-add { width: 44px; height: 44px; }
   .cal-day-head .icon-btn { display: none; } /* le bouton + flottant vise déjà ce jour */
   .btn.cal-plan { height: 40px; }
   .cal-cell { height: 48px; }
@@ -1076,10 +914,6 @@ body[data-view='calendar'] .main { scrollbar-gutter: stable; } /* une semaine vi
   .cal-move { width: 40px; height: 40px; margin: 0 -8px 0 -6px; }
   .cal-fold { min-height: 44px; }
   .cal-fold-all { padding: 12px 0; }
-  /* La date sous le titre, qui garde ainsi toute la largeur. */
-  .cal-pick-text { flex-direction: column; align-items: flex-start; gap: 2px; }
-  .cal-pick-title { flex: none; max-width: 100%; }
-  .cal-pick .chip { padding: 0; background: none; font-size: 13px; }
   .cal-waiting .field { font-size: 16px; }
   .cal-page { padding-bottom: 110px; }
 }
@@ -1087,26 +921,6 @@ body[data-view='calendar'] .main { scrollbar-gutter: stable; } /* une semaine vi
 .how summary { cursor: pointer; color: var(--muted); padding: 6px 0; }
 .how[open] summary { margin-bottom: 6px; }
 .search-head { justify-content: flex-start; gap: 8px; margin: 10px 0 2px; padding: 4px 14px; }
-
-/* 1.6.2 : tableaux de tâches plus compacts sur PC, surtout dans une petite fenêtre */
-@media (min-width: 900px) {
-  .board:not(.many) { gap: 14px; }
-  .board .col { padding: 10px; }
-  .board .col-head { padding: 2px 4px 8px; }
-  .board .col-head h2 { font-size: 15px; }
-  .board .col-list { gap: 8px; }
-  .board .task-card { gap: 8px; padding: 9px 10px; }
-  .board .task-title { font-size: 14px; }
-  .board .task-check { width: 20px; height: 20px; margin-top: 0; }
-  .board .task-meta { margin-top: 4px; }
-  .btn.task-start { height: 26px; padding: 0 8px; border-radius: 8px; font-size: 12px; }
-  .board .quick-add { height: 36px; margin-top: 8px; font-size: 14px; }
-}
-@media (min-width: 900px) and (max-width: 1199px) {
-  .tasks-page { padding-left: 24px; padding-right: 24px; }
-  .board:not(.many) { gap: 10px; }
-  .board .col { padding: 8px; }
-}
 
 /* iPhone, application installée : la page s'arrête parfois avant le bas de l'écran et laisse une bande vide sous la barre d'onglets. */
 @supports (-webkit-touch-callout: none) {
