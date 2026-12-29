@@ -8,7 +8,6 @@ const FILES = [
   './css/app.css',
   './js/app.js',
   './js/archive.js',
-  './js/xlsx.js',
   './js/config.js',
   './js/crypto.js',
   './js/lock.js',

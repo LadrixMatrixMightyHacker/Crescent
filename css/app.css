@@ -867,6 +867,8 @@ body[data-view='calendar'] .main { scrollbar-gutter: stable; } /* une semaine vi
 .cal-fold-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cal-fold .count, .cal-waiting-head .count { color: var(--muted); font-weight: 400; }
 .cal-waiting-head .count { margin-left: 8px; }
+.cal-add { flex: none; width: 36px; height: 36px; margin-right: -8px; }
+.cal-add .icon { width: 18px; height: 18px; }
 .cal-fold-all { flex: none; padding: 6px 0; font-size: 13px; color: var(--muted); }
 .cal-fold-all:hover { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
 .cal-pick-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
@@ -903,7 +905,7 @@ body[data-view='calendar'] .main { scrollbar-gutter: stable; } /* une semaine vi
   .cal-day:not(.selected), .cal-past { display: none; }
   .cal-day { padding: 8px 0 4px; }
   .cal-none { display: block; }
-  .cal-nav { width: 44px; height: 44px; }
+  .cal-nav, .cal-add { width: 44px; height: 44px; }
   .cal-day-head .icon-btn { display: none; } /* le bouton + flottant vise déjà ce jour */
   .btn.cal-plan { height: 40px; }
   .cal-cell { height: 48px; }

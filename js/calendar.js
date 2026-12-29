@@ -444,7 +444,8 @@ export async function renderCalendar(container, { filter, onFilter, header }) {
     return row;
   };
   const waitEl = h('section', { class: 'panel cal-waiting' },
-    h('div', { class: 'cal-waiting-head' }, h('h2', {}, 'À planifier', h('span', { class: 'count' }, String(waiting.length))), foldAll(waitGroups, refresh)),
+    h('div', { class: 'cal-waiting-head' }, h('h2', {}, 'À planifier', h('span', { class: 'count' }, String(waiting.length))), foldAll(waitGroups, refresh),
+      h('button', { class: 'icon-btn cal-add', type: 'button', title: 'Nouvelle tâche', 'aria-label': 'Nouvelle tâche', onclick: async () => { if (await taskSheet(null, { projectId: filter || null })) refresh(); } }, icon('plus'))),
     projectList.length ? select : null,
     waiting.length ? h('div', { class: 'cal-wait-list' }, ...waitGroups.flatMap((g) => {
       const closed = folded.has(g.key);

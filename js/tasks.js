@@ -97,12 +97,21 @@ async function setStatus(task, status, next) {
 // Une case de la note principale peut avoir sa propre catégorie ; ailleurs, elle suit sa note.
 const catFromNote = (t) => !!t.noteId && !(t.mainNote && !t.milestone);
 
+// Ajoute une tâche ; dans un projet, elle va aussi dans la note principale.
+async function addTask(fields) {
+  const { task, note } = await store.addTask(fields);
+  if (note === 'locked') toast('Tâche ajoutée, mais pas dans la note principale : elle est verrouillée.', { duration: 5000 });
+  if (note === 'none') toast('Tâche ajoutée. Ce projet n’a pas de note principale où l’écrire.', { duration: 5000 });
+  return task;
+}
+
 /* ---------- Fenêtre d'édition ---------- */
 
-// Renvoie true si quelque chose a changé.
-export function taskSheet(task) {
+// Sans tâche, en crée une. Renvoie true si quelque chose a changé.
+export function taskSheet(task = null, defaults = {}) {
   return new Promise(async (resolve) => {
-    const t = { ...task };
+    const isNew = !task;
+    const t = task ? { ...task } : { title: '', status: 'todo', projectId: null, notes: '', ...defaults };
     const projects = await store.listProjects();
 
     const title = h('input', { class: 'field task-title-input', placeholder: 'Titre de la tâche', value: t.title || '' });
@@ -172,7 +181,7 @@ export function taskSheet(task) {
       if (milestone.checked) Object.assign(fields, { start: null, due: due.value || null });
       if (catFromNote(t)) delete fields.categoryId;
       if (!lockedMs) fields.milestoneId = (!msWrap.hidden && parentMs.value) || null;
-      const saved = await store.saveTask(Object.assign(task, fields));
+      const saved = isNew ? await addTask(fields) : await store.saveTask(Object.assign(task, fields));
       overlay.remove();
       if (!saved.milestone && status !== 'done' && !await setStatus(saved, status, next)) toast('Tâche enregistrée dans « À faire », sans session.');
       close(true);
@@ -193,7 +202,7 @@ export function taskSheet(task) {
 
     const overlay = h('div', { class: 'overlay' },
       h('form', { class: 'sheet wide task-sheet', role: 'dialog', 'aria-modal': 'true', onsubmit: submit },
-        h('h2', {}, t.milestone ? 'Jalon' : 'Tâche'),
+        h('h2', {}, isNew ? 'Nouvelle tâche' : t.milestone ? 'Jalon' : 'Tâche'),
         title,
         h('div', { class: 'section-label' }, 'Statut'), seg, sessionLine,
         dateRow,
@@ -204,10 +213,10 @@ export function taskSheet(task) {
         h('div', { class: 'section-label' }, 'Description'), notes,
         err,
         h('div', { class: 'sheet-actions' },
-          fromHeading ? null : h('button', { class: 'btn btn-ghost danger-text', type: 'button', onclick: remove }, icon('trash'), 'Supprimer'),
+          isNew || fromHeading ? null : h('button', { class: 'btn btn-ghost danger-text', type: 'button', onclick: remove }, icon('trash'), 'Supprimer'),
           h('span', { class: 'grow' }),
           h('button', { class: 'btn', type: 'button', onclick: () => close(false) }, 'Annuler'),
-          h('button', { class: 'btn btn-primary', type: 'submit' }, 'Enregistrer'),
+          h('button', { class: 'btn btn-primary', type: 'submit' }, isNew ? 'Ajouter' : 'Enregistrer'),
         ),
       ),
     );
@@ -217,6 +226,7 @@ export function taskSheet(task) {
     paintMs();
     paintDates();
     paintStatus();
+    if (isNew) title.focus();
   });
 }
 

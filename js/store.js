@@ -343,6 +343,45 @@ export async function createTask(fields = {}) {
   return task;
 }
 
+// Ajoute une tâche. Dans un projet, elle s'écrit aussi dans la note principale, en
+// case à cocher liée. Renvoie { task, note } : « linked », « none » (pas de note
+// principale), « locked » (note verrouillée) ou null (sans projet, ou jalon).
+export async function addTask(fields) {
+  if (!fields.projectId || fields.milestone) return { task: await createTask(fields), note: null };
+  const main = (await db.getAll('notes')).find((n) => !n.deleted && n.projectId === fields.projectId && n.role === 'main');
+  if (!main || main.locked) return { task: await createTask(fields), note: main ? 'locked' : 'none' };
+
+  const block = newBlock('check', { text: fields.title, checked: fields.status === 'done' });
+  if ((fields.categoryId || null) !== (main.categoryId || null) && fields.categoryId) block.categoryId = fields.categoryId;
+  const blocks = [...(main.blocks || [])];
+  blocks.splice(taskPlace(blocks, fields.milestoneId, block), 0, block);
+  main.blocks = blocks;
+  main.updatedAt = Date.now();
+  main.device = await deviceId();
+  await db.put('notes', main);
+  changed('note', main.id);
+  await syncNoteTasks(main);
+  const task = await getTask(noteTaskId(block.id));
+  if (fields.notes) {
+    task.notes = fields.notes;
+    await saveTask(task);
+  }
+  return { task, note: 'linked' };
+}
+
+// Où écrire la case : sous le titre de son jalon, ou avant le premier titre si elle
+// n'en a pas (sous un titre, elle appartiendrait à ce jalon).
+function taskPlace(blocks, msId, block) {
+  const head = msId ? blocks.findIndex((b) => b.type === 'h1' && milestoneId(b.id) === msId) : -1;
+  if (msId && head < 0) block.milestoneId = msId; // jalon créé à la main, sans titre dans la note
+  const next = blocks.findIndex((b, i) => i > head && b.type === 'h1');
+  const end = next < 0 ? blocks.length : next;
+  for (let i = end - 1; i > head; i -= 1) if (blocks[i].type === 'check') return i + 1;
+  let at = end;
+  while (at - 1 > head && blocks[at - 1].type === 'text' && !blocks[at - 1].text.trim()) at -= 1;
+  return at;
+}
+
 export async function getTask(id) {
   const t = await db.get('tasks', id);
   return t && !t.deleted ? readTask(t) : null;
@@ -385,13 +424,6 @@ export function sortMilestones(list) {
   return list.filter((t) => t.milestone).sort((a, b) => (num(a) - num(b))
     || (a.due || a.start || '9999').localeCompare(b.due || b.start || '9999')
     || (a.title || '').localeCompare(b.title || ''));
-}
-
-// Un jalon marqué « Fait » n'est vraiment atteint que si toutes ses tâches le
-// sont : des tâches ajoutées ensuite sous ce jalon le rouvrent à l'affichage.
-export function milestoneReached(milestone, tasks) {
-  return milestone.status === 'done'
-    && !tasks.some((t) => !t.milestone && t.milestoneId === milestone.id && t.status !== 'done');
 }
 
 // Date d'un jalon. Il reste ouvert tant qu'une de ses tâches n'est pas faite.
