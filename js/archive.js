@@ -210,7 +210,9 @@ async function wantedFiles() {
     }
   }
   const next = await store.nextSessions();
-  const tasks = (await store.listTasks()).map((t) => ({ ...t, status: store.taskStatus(t, next) }));
+  const spans = await store.sessionSpans();
+  // Les dates d'une tâche sont celles de sa première et de sa dernière session ; un jalon garde la sienne.
+  const tasks = (await store.listTasks()).map((t) => ({ ...t, status: store.taskStatus(t, next), ...(t.milestone ? {} : spans.get(t.id) || { start: null, due: null }) }));
   const facts = (project, list) => [
     project && [project.name, project.color, project.state, project.categories],
     list.map((t) => [t.id, t.title, t.status, t.start, t.due, t.notes, !!t.milestone, t.milestoneId, t.categoryId, t.doneAt, isLate(t)]),

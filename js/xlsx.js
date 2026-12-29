@@ -116,14 +116,15 @@ function arrange(tasks) {
   const out = [];
   for (const m of milestones) {
     const kids = plain.filter((t) => t.milestoneId === m.id);
-    // Un jalon va du début de sa première tâche à la fin de la dernière.
-    const dated = kids.map(span).filter(Boolean);
-    const spans = dated.length ? dated : [span(m)].filter(Boolean);
+    // Un jalon va de la première session de ses tâches à sa date, ou à la dernière session s'il n'en a pas.
+    const spans = kids.map(span).filter(Boolean);
+    const own = span(m)?.[1];
+    const end = own ?? Math.max(...spans.map((s) => s[1]));
     out.push({
       t: m,
       // Un jalon n'est atteint que si toutes ses tâches le sont.
       status: m.status === 'done' && !store.milestoneReached(m, kids) ? 'todo' : m.status,
-      span: spans.length ? [Math.min(...spans.map((s) => s[0])), Math.max(...spans.map((s) => s[1]))] : null,
+      span: own || spans.length ? [Math.min(end, ...spans.map((s) => s[0])), end] : null,
     });
     for (const k of kids) out.push({ t: k, status: k.status, span: span(k), parent: m });
   }
@@ -210,7 +211,7 @@ function ganttSheet(title, subtitle, groups, general) {
   rows.push({ cells: months });
   rows.push({
     cells: [
-      ...['Tâche', 'Statut', 'Début', 'Échéance'].map((v) => ({ v, s: HEAD })),
+      ...['Tâche', 'Statut', 'Début', 'Fin'].map((v) => ({ v, s: HEAD })),
       ...slots.map((s) => ({ v: serial(s.from), s: { ...HEAD, size: 9, align: 'center', fmt: mode === 'month' ? 'mmm' : 'd' } })),
     ],
   });
@@ -256,7 +257,7 @@ function taskSheet(groups, general) {
   const cell = { line: LINE };
   const date = { line: LINE, fmt: DATE, align: 'center' };
   const day = (iso) => (iso ? serial(toDay(iso)) : null);
-  const rows = [{ cells: [...(general ? ['Projet'] : []), 'Titre', 'Type', 'Jalon', 'Catégorie', 'Statut', 'Début', 'Échéance', 'Terminé le', 'Description'].map((v) => ({ v, s: HEAD })) }];
+  const rows = [{ cells: [...(general ? ['Projet'] : []), 'Titre', 'Type', 'Jalon', 'Catégorie', 'Statut', 'Début', 'Fin', 'Terminé le', 'Description'].map((v) => ({ v, s: HEAD })) }];
   for (const { project, list } of groups) {
     const cat = new Map((project?.categories || []).map((c) => [c.id, c.name]));
     for (const { t, status, span: sp, parent } of list) {

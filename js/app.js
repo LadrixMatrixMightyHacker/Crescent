@@ -7,10 +7,10 @@ import { createEditor } from './editor.js';
 import { ICON_GROUPS, projectIconSVG } from './projicons.js';
 import * as sync from './sync.js';
 import * as archive from './archive.js';
-import { renderBoard, taskSheet, progressBar, isEntering, dueState, lateTasks, dayLabel } from './tasks.js';
+import { progressBar, lateTasks, dayLabel } from './tasks.js';
 import { renderCalendar, newSession, isDraggingSession } from './calendar.js';
 
-export const APP_VERSION = '2.4.0';
+export const APP_VERSION = '2.5.0';
 
 const NAV = [
   { name: 'notes', label: 'Notes', icon: 'notes' },
@@ -55,19 +55,14 @@ const tabbar = h('nav', { class: 'tabbar' },
     icon(item.icon), h('span', {}, item.label))),
 );
 
-// Le bouton + crée ce que montre l'écran : note, projet, tâche ou session.
+// Le bouton + crée ce que montre l'écran : note, projet ou session.
 const FAB = {
   notes: { label: 'Nouvelle note', run: () => newNote() },
   projects: { label: 'Nouveau projet', run: () => createProjectFlow() },
-  tasks: { label: 'Nouvelle tâche', run: () => newTaskFromFab() },
   calendar: { label: 'Nouvelle session', run: () => newSession() },
 };
 const fabFor = () => FAB[view?.split(':')[0]] || FAB.notes; // dans un projet ouvert (« project:<id> »), une note
 const fab = h('button', { class: 'fab', onclick: () => fabFor().run() }, icon('plus'));
-
-async function newTaskFromFab() {
-  if (await taskSheet(null, { projectId: parseHash().projectId })) route();
-}
 
 document.body.append(h('div', { class: 'app' }, sidebar, main, tabbar, fab), offlinePill);
 
@@ -82,8 +77,7 @@ let view = null; // clé de l'écran affiché (« notes », « project:<id> »�
 function parseHash() {
   const parts = location.hash.replace(/^#\/?/, '').split('/').map((p) => decodeURIComponent(p));
   const name = parts[0] || 'notes';
-  // Les tâches d'un projet se lisent dans l'onglet Projets : #/projects/<id>/taches
-  if (name === 'projects' && parts[1] && parts[2] === 'taches') return { name, projectId: parts[1], id: null, tasks: true };
+  if (name === 'projects' && parts[1] && parts[2] === 'taches') return { name, projectId: parts[1], id: null, oldTasks: true };
   if (name === 'projects') return { name, projectId: parts[1] || null, id: parts[2] || null };
   return { name, id: parts[1] || null };
 }
@@ -105,14 +99,15 @@ async function closeEditor() {
 async function route() {
   const r = parseHash();
   const { name, id, projectId } = r;
-  if (name === 'tasks') { location.replace(!id ? '#/calendar' : id === 'none' ? '#/calendar/none' : projectTasksHref(id)); return; } // ancien onglet Tâches
+  if (name === 'tasks') { location.replace(`#/calendar${id ? `/${id}` : ''}`); return; } // ancien onglet Tâches
+  if (r.oldTasks) { location.replace(`#/projects/${projectId}`); return; } // ancienne vue Tâches d'un projet
   document.querySelectorAll('[data-route]').forEach((a) => markCurrent(a, a.dataset.route === name));
   document.querySelectorAll('[data-project]').forEach((a) => markCurrent(a, a.dataset.project === projectId));
-  document.body.dataset.view = r.tasks ? 'tasks' : name;
+  document.body.dataset.view = name;
   document.body.classList.toggle('editing', !!id && (name === 'notes' || name === 'projects'));
 
-  const key = r.tasks ? `tasks:${projectId}` : name === 'projects' && projectId ? `project:${projectId}` : name === 'calendar' ? `calendar:${id || ''}` : name;
-  if (!r.tasks && (name === 'notes' || projectId) && view === key && notesState) {
+  const key = name === 'projects' && projectId ? `project:${projectId}` : name === 'calendar' ? `calendar:${id || ''}` : name;
+  if ((name === 'notes' || projectId) && view === key && notesState) {
     await openNote(id);
     return;
   }
@@ -121,7 +116,6 @@ async function route() {
   fab.setAttribute('aria-label', fabFor().label);
   main.scrollTop = 0;
   if (name === 'notes') return renderNotes(id);
-  if (r.tasks) { notesState = null; return renderProjectTasks(projectId); }
   if (name === 'projects' && projectId) return renderProject(projectId, id);
   notesState = null;
   if (name === 'today') { location.replace('#/notes'); return; }
@@ -133,10 +127,6 @@ async function route() {
 }
 
 window.addEventListener('hashchange', route);
-
-function projectTasksHref(id) {
-  return `#/projects/${encodeURIComponent(id)}/taches`;
-}
 
 function noteHref(note) {
   return note.projectId ? `#/projects/${note.projectId}/${note.id}` : `#/notes/${note.id}`;
@@ -177,13 +167,6 @@ export function projectTile(project, cls = '', place = 0) {
   tile.style.setProperty('--pc', color);
   if (place) tile.append(medal(place));
   return tile;
-}
-
-// Notes et Tâches d'un même projet : deux vues, un seul interrupteur.
-function projectViews(project, current) {
-  const link = (key, label, href) => h('a', { href, class: key === current ? 'active' : '', 'aria-current': key === current ? 'page' : null }, label);
-  return h('nav', { class: 'segmented view-switch', 'aria-label': 'Vues du projet' },
-    link('notes', 'Notes', `#/projects/${project.id}`), link('tasks', 'Tâches', projectTasksHref(project.id)));
 }
 
 function stateChip(project, onclick) {
@@ -309,7 +292,6 @@ async function renderNoteSpace({ id, project = null }) {
         h('div', { class: 'project-title' }, h('h1', { title: project.name }, project.name), h('div', { class: 'sub project-sub' }, stateChip(project, () => chooseState(project)), priorityChip(project), countEl)),
       ),
       h('div', { class: 'list-actions project-actions' },
-        projectViews(project, 'notes'),
         h('a', { class: 'icon-btn', href: `#/calendar/${project.id}`, 'aria-label': 'Planifier les tâches du projet', title: 'Planifier les tâches du projet' }, icon('today')),
         h('button', { class: 'icon-btn', 'aria-label': 'Plus d’actions sur le projet', title: 'Plus d’actions', onclick: (e) => projectMenu(e.currentTarget, project) }, icon('more')),
         h('button', { class: 'icon-btn', 'aria-label': 'Nouvelle note dans ce projet', title: 'Nouvelle note dans ce projet', onclick: () => newNote({ projectId: project.id }) }, icon('plus')),
@@ -743,6 +725,8 @@ async function deleteSelected() {
 async function renderProjects() {
   const projects = await store.listProjects();
   const allTasks = await store.listTasks();
+  const spans = await store.sessionSpans();
+  const next = await store.nextSessions();
   if (view !== 'projects') return; // on a changé de page entre-temps
   const folded = readFolds(STATE_FOLD_KEY);
   const place = new Map(projects.map((p, i) => [p.id, i]));
@@ -750,7 +734,7 @@ async function renderProjects() {
     promoteTile(p, place.get(p.id), projects),
     h('div', { class: 'project-card-text' },
       h('h3', {}, h('a', { class: 'card-link', href: `#/projects/${p.id}` }, p.name)),
-      dueLine(p, allTasks.filter((t) => t.projectId === p.id)),
+      planLine(p, allTasks.filter((t) => t.projectId === p.id), spans, next),
       projectProgress(p, allTasks.filter((t) => t.projectId === p.id)),
     ),
     priorityStar(p),
@@ -785,14 +769,12 @@ async function renderProjects() {
 }
 
 // Ligne d'une carte : ce qui presse dans le projet. Rien pour un projet terminé, abandonné ou sans tâche.
-function dueLine(project, tasks) {
+function planLine(project, tasks, spans, next) {
   if (!tasks.length || store.isClosed(project)) return null;
-  const late = tasks.filter((t) => !t.milestone && dueState(t) === 'late').length;
+  const late = lateTasks(tasks, [project], spans).length;
   if (late) return h('p', { class: 'small late-text' }, `× ${late} en retard`);
-  const today = store.todayISO();
-  const next = tasks.map((t) => (t.milestone ? store.milestoneDates(t, tasks) : { due: t.due, open: t.status !== 'done' }))
-    .filter((d) => d.open && d.due >= today).map((d) => d.due).sort()[0];
-  return h('p', { class: 'muted small' }, next ? `Prochaine échéance : ${dayLabel(next).toLowerCase()}` : 'Aucune échéance');
+  const day = tasks.filter((t) => t.status !== 'done' && next.has(t.id)).map((t) => next.get(t.id).date).sort()[0];
+  return h('p', { class: 'muted small' }, day ? `Prochaine session : ${dayLabel(day).toLowerCase()}` : 'Aucune session prévue');
 }
 
 // Toucher l'icône d'un projet le fait monter d'une place au classement.
@@ -1015,27 +997,6 @@ function projectProgress(project, tasks) {
   return h('div', { class: 'progress-line' }, progressBar(pr.pct, project), h('span', { class: 'muted small' }, `${pr.pct} % · ${pr.done}/${pr.total}`));
 }
 
-/* ---------- Tâches ---------- */
-
-// Onglet Projets : les tâches d'un seul projet.
-async function renderProjectTasks(id) {
-  const project = await store.getProject(id);
-  if (!project) { location.replace('#/projects'); return; }
-  await renderBoard(main, {
-    project,
-    header: (onNew) => h('header', { class: 'page-header project-tasks-head' },
-      h('div', { class: 'page-title' },
-        projectTile(project),
-        h('div', {}, h('h1', {}, project.name)),
-      ),
-      h('div', { class: 'header-actions' },
-        projectViews(project, 'tasks'),
-        h('a', { class: 'icon-btn', href: `#/calendar/${project.id}`, 'aria-label': 'Planifier les tâches du projet', title: 'Planifier les tâches du projet' }, icon('today')),
-        h('button', { class: 'btn btn-primary wide-only', onclick: onNew }, icon('plus'), 'Nouvelle tâche'),
-      )),
-  });
-}
-
 /* ---------- Calendrier ---------- */
 
 async function renderCalendarView(id) {
@@ -1192,21 +1153,19 @@ const onDataChange = debounce(async () => {
 
 // Tâches en retard, à côté de « Calendrier » dans la barre latérale.
 async function paintLate() {
-  const n = lateTasks(await store.listTasks(), await store.listProjects()).length;
+  const n = lateTasks(await store.listTasks(), await store.listProjects(), await store.sessionSpans()).length;
   lateCount.replaceChildren(...(n ? [h('span', { 'aria-hidden': 'true' }, `× ${n}`), h('span', { class: 'sr-only' }, `${n} en retard`)] : []));
   lateCount.title = n ? `${n} tâche${n > 1 ? 's' : ''} en retard` : '';
 }
 
-// Changement venu d'un autre appareil : on redessine aussi le tableau des tâches.
-// Pendant l'ajout d'une tâche, on attend que la saisie soit finie.
+// Changement venu d'un autre appareil : on redessine aussi le Calendrier, sauf pendant un glisser.
 let redrawTimer = null;
-function redrawTasks() {
+function redrawCalendar() {
   clearTimeout(redrawTimer);
-  if ((view?.startsWith('tasks:') && isEntering()) || (view?.startsWith('calendar') && isDraggingSession())) { redrawTimer = setTimeout(redrawTasks, 300); return; }
-  if (view?.startsWith('tasks:')) renderProjectTasks(parseHash().projectId);
-  else if (view?.startsWith('calendar')) renderCalendarView(parseHash().id);
+  if (view?.startsWith('calendar') && isDraggingSession()) { redrawTimer = setTimeout(redrawCalendar, 300); return; }
+  if (view?.startsWith('calendar')) renderCalendarView(parseHash().id);
 }
-sync.syncBus.addEventListener('pulled', redrawTasks);
+sync.syncBus.addEventListener('pulled', redrawCalendar);
 store.bus.addEventListener('change', onDataChange);
 
 // Ligne d'état de la synchronisation (barre latérale).
@@ -1261,7 +1220,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   });
   navigator.serviceWorker.register('sw.js').then((reg) => {
     // Rien en cours : recharger ne fait perdre ni saisie, ni fenêtre ouverte.
-    const isIdle = () => !editor?.isDirty() && !isDialogOpen() && !isEntering() && !notesState?.selecting
+    const isIdle = () => !editor?.isDirty() && !isDialogOpen() && !isDraggingSession() && !notesState?.selecting
       && !document.querySelector('.quick.open') && !document.activeElement?.matches('input, textarea, select, [contenteditable="true"]');
     let shownAt = Date.now(); // dernier retour sur l'application
     let ready = null; // nouvelle version prête, pas encore en service

@@ -3,7 +3,7 @@ import { h, icon, debounce, formatSize, fullDate, compressImage, toast, confirmS
 import * as store from './store.js';
 import * as lock from './lock.js';
 import { copyNote, exportNotes, FORMATS, hasStructure, textToBlocks, numbering, piecesToText, piecesToHTML, piecesFromHTML } from './export.js';
-import { rangeLabel, dueSign } from './tasks.js';
+import { dayLabel, dueSign } from './tasks.js';
 
 const MAX_SYNC_SIZE = 50 * 1024 * 1024; // limite par fichier de l'offre gratuite de synchro
 
@@ -446,7 +446,7 @@ export function createEditor(note, { onBack, onDeleted, onChangeProject, onToPro
       const ms = b.type === 'h1' && note.role === 'main' && note.projectId;
       let dateBtn = null;
       if (ms) {
-        dateBtn = h('button', { class: 'check-date ms-date', type: 'button', contenteditable: 'false', title: 'Date du jalon', onclick: () => editDates(b, dateBtn) });
+        dateBtn = h('button', { class: 'check-date ms-date', type: 'button', contenteditable: 'false', title: 'Date du jalon', onclick: () => editMilestone(b, dateBtn) });
         paintDate(b, dateBtn);
       }
       return h('div', { class: `block block-heading block-${b.type} ${ms ? 'is-milestone' : ''} ${ms && b.done ? 'ms-done' : ''}`, 'data-id': b.id },
@@ -466,9 +466,7 @@ export function createEditor(note, { onBack, onDeleted, onChangeProject, onToPro
           touch();
         },
       }, icon('check'));
-      const dateBtn = h('button', { class: 'check-date', type: 'button', contenteditable: 'false', title: 'Dates de début et de fin (en fait une tâche)', onclick: () => editDates(b, dateBtn) });
-      paintDate(b, dateBtn);
-      const row = h('div', { class: `block block-check ${b.checked ? 'done' : ''}`, 'data-id': b.id }, box, textBox(b, PLACEHOLDER.check), dateBtn);
+      const row = h('div', { class: `block block-check ${b.checked ? 'done' : ''}`, 'data-id': b.id }, box, textBox(b, PLACEHOLDER.check));
       return row;
     }
     if (b.type === 'image') {
@@ -493,17 +491,17 @@ export function createEditor(note, { onBack, onDeleted, onChangeProject, onToPro
     return h('div', {});
   }
 
-  // Un jalon suit ses tâches : les cases datées écrites sous son titre, et les
-  // tâches du projet qui lui sont rattachées ailleurs.
+  // Un jalon reste ouvert tant qu'une de ses tâches n'est pas faite : les cases écrites sous
+  // son titre, et les tâches du projet qui lui sont rattachées ailleurs.
   let otherTasks = [];
-  function milestoneDates(b) {
+  function milestoneDate(b) {
     const id = store.milestoneId(b.id);
     const kids = [];
     for (const x of note.blocks.slice(index(b.id) + 1)) {
       if (x.type === 'h1') break;
-      if (x.type === 'check' && x.text.trim()) kids.push({ milestoneId: id, start: x.start, due: x.due, status: x.checked ? 'done' : 'todo' });
+      if (x.type === 'check' && x.text.trim()) kids.push({ milestoneId: id, status: x.checked ? 'done' : 'todo' });
     }
-    return store.milestoneDates({ id, start: b.start, due: b.due, status: b.done ? 'done' : 'todo' }, [...kids, ...otherTasks]);
+    return store.milestoneDate({ id, start: b.start, due: b.due, status: b.done ? 'done' : 'todo' }, [...kids, ...otherTasks]);
   }
   function paintMilestones() {
     for (const btn of blocksEl.querySelectorAll('.ms-date')) {
@@ -519,68 +517,15 @@ export function createEditor(note, { onBack, onDeleted, onChangeProject, onToPro
   }
 
   function paintDate(b, btn) {
-    const ms = b.type === 'h1';
-    const { start, due, open } = ms ? milestoneDates(b) : { start: b.start, due: b.due, open: !b.checked };
-    const set = start || due;
-    btn.classList.toggle('set', !!set);
-    let label = '';
-    if (set) {
-      label = rangeLabel(start, due);
-    }
+    const { due, open } = milestoneDate(b);
     const late = !!(open && due && due < store.todayISO());
+    btn.classList.toggle('set', !!due);
     btn.classList.toggle('late', late);
-    const sign = late ? dueSign('late') : [];
-    btn.replaceChildren(...(ms ? [h('span', { class: 'ms-diamond' }, '◆'), ...sign] : late ? sign : [icon('today')]), ...(label ? [h('span', {}, label)] : ms ? [h('span', {}, 'Jalon')] : []));
-  }
-
-  function editDates(b, btn) {
-    if (b.type === 'h1') return editMilestone(b, btn);
-    const start = h('input', { class: 'field', type: 'date', value: b.start || '' });
-    const due = h('input', { class: 'field', type: 'date', value: b.due || '' });
-    const err = h('p', { class: 'form-error', hidden: true });
-    const close = () => overlay.remove();
-    const apply = (s0, d0) => {
-      snapshot();
-      if (s0) b.start = s0; else delete b.start;
-      if (d0) b.due = d0; else delete b.due;
-      paintDate(b, btn);
-      paintMilestones();
-      touch();
-      close();
-    };
-    const overlay = h('div', { class: 'overlay' },
-      h('form', {
-        class: 'sheet', role: 'dialog', 'aria-modal': 'true',
-        onsubmit: (e) => {
-          e.preventDefault();
-          if (start.value && due.value && start.value > due.value) { err.textContent = 'Le début est après la fin.'; err.hidden = false; return; }
-          apply(start.value, due.value);
-          if (start.value || due.value) toast(note.projectId ? 'Visible aussi dans les tâches du projet et dans le Calendrier' : 'Visible aussi dans le Calendrier');
-        },
-      },
-      h('h2', {}, 'Dates'),
-      h('p', { class: 'muted' }, b.text.trim() ? `« ${b.text.trim()} »` : 'Cette case à cocher'),
-      h('div', { class: 'date-row' },
-        h('label', {}, h('span', { class: 'section-label' }, 'Début'), start),
-        h('label', {}, h('span', { class: 'section-label' }, 'Fin'), due),
-      ),
-      h('p', { class: 'muted small' }, note.projectId ? 'Les cases à cocher d’un projet sont des tâches : elles apparaissent dans sa vue Tâches et dans le Calendrier.' : 'Avec une date, cette case devient une tâche : elle apparaît dans le Calendrier.'),
-      err,
-      h('div', { class: 'sheet-actions' },
-        b.start || b.due ? h('button', { class: 'btn btn-ghost danger-text', type: 'button', onclick: () => apply('', '') }, 'Retirer les dates') : null,
-        h('span', { class: 'grow' }),
-        h('button', { class: 'btn', type: 'button', onclick: close }, 'Annuler'),
-        h('button', { class: 'btn btn-primary', type: 'submit' }, 'Enregistrer'),
-      )),
-    );
-    closeOutside(overlay, close);
-    openDialog(overlay, close);
-    (b.start ? due : start).focus();
+    btn.replaceChildren(h('span', { class: 'ms-diamond' }, '◆'), ...(late ? dueSign('late') : []), h('span', {}, due ? dayLabel(due) : 'Jalon'));
   }
 
   function editMilestone(b, btn) {
-    const dates = milestoneDates(b);
-    const due = h('input', { class: 'field', type: 'date', value: b.due || '' });
+    const due = h('input', { class: 'field', type: 'date', value: b.due || b.start || '' });
     const done = h('input', { type: 'checkbox', checked: !!b.done });
     const close = () => overlay.remove();
     const overlay = h('div', { class: 'overlay' },
@@ -600,11 +545,8 @@ export function createEditor(note, { onBack, onDeleted, onChangeProject, onToPro
       },
       h('h2', {}, 'Jalon'),
       h('p', { class: 'muted' }, `« ${(nums.get(b.id) || '')} ${b.text.trim()} »`),
-      h('p', { class: 'muted small' }, 'Les titres de niveau 1 de la note principale sont les jalons du projet : ils apparaissent en losange dans le Calendrier et dans les tâches du projet.'),
-      dates.auto
-        ? h('div', { class: 'stack-tight ms-auto' }, h('div', { class: 'section-label' }, 'Dates'), h('p', {}, rangeLabel(dates.start, dates.due)),
-          h('p', { class: 'muted small' }, 'Automatiques : du début de la première tâche du jalon à la fin de la dernière.'))
-        : h('label', {}, h('span', { class: 'section-label' }, 'Date'), due),
+      h('p', { class: 'muted small' }, 'Les titres de niveau 1 de la note principale sont les jalons du projet : ils apparaissent en losange dans le Calendrier.'),
+      h('label', {}, h('span', { class: 'section-label' }, 'Date'), due),
       h('label', { class: 'reveal' }, done, 'Jalon atteint'),
       h('div', { class: 'sheet-actions' },
         h('button', { class: 'btn', type: 'button', onclick: close }, 'Annuler'),
@@ -613,7 +555,7 @@ export function createEditor(note, { onBack, onDeleted, onChangeProject, onToPro
     );
     closeOutside(overlay, close);
     openDialog(overlay, close);
-    if (!dates.auto) due.focus();
+    due.focus();
   }
 
   function removeButton(b) {
