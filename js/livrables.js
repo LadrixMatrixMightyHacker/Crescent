@@ -14,6 +14,9 @@
 //
 // Hors projet : "projet": null, "sujet": "Recette de pain". La note va dans l'onglet Notes,
 // sans catégorie (« Prompt 01 - Recette de pain »), et ses fichiers dans « Notes/<sujet> ».
+//
+// Refaire une note existante : "type": "Retouche", "note": "Identité graphique 01", avec le projet.
+// Le texte est remplacé (gardé si "texte" est vide) ; les fichiers et les photos restent.
 import * as db from './db.js';
 import * as store from './store.js';
 import { safeName, textToBlocks } from './export.js';
@@ -26,15 +29,17 @@ const MAX_JOINED = 50 * 1024 * 1024; // au-delà, un fichier ne se synchronise p
 // category : la catégorie du projet (same reconnaît celle qui existe déjà) ; single : pas
 // de numéro au premier ; folder : le dossier du PC, avec la liste des fichiers dans la note.
 // main : la note principale, sans catégorie ni numéro. Si elle existe, elle est complétée.
+// photos : les images jointes sont aussi affichées, sous la liste des fichiers.
 const TYPES = {
   'note principale': { main: true },
   contexte: { title: 'Contexte', category: 'Contexte', same: /^contextes?$/ },
   prompt: { title: 'Prompt', category: 'Prompts', same: /^prompts?$/ },
-  'identite graphique': { title: 'Identité graphique', category: 'Identité graphique', same: /^identites? graphiques?$/ },
+  'identite graphique': { title: 'Identité graphique', category: 'Identité graphique', same: /^identites? graphiques?$/, photos: true },
   review: { title: 'Review', category: 'Reviews', same: /^reviews?$/ },
   resume: { title: 'Résumé', category: 'Passation', same: /^passations?$/ },
   setup: { title: 'Setup', category: 'Passation', same: /^passations?$/, single: true, folder: 'Setup' },
   backup: { title: 'Backup', category: 'Passation', same: /^passations?$/, single: true, folder: 'Backup' },
+  retouche: { edit: true },
 };
 
 const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[’‘]/g, "'").replace(/\s+/g, ' ').trim().toLowerCase();
@@ -132,7 +137,9 @@ function parse(text) {
   if (data?.app !== 'Crescent' || typeof (data.texte ?? '') !== 'string' || !Array.isArray(files)) throw new Waiting('livrable.json illisible ou incomplet');
   const type = TYPES[norm(data.type)];
   if (!type) throw new Waiting(`type « ${data.type || '?'} » inconnu`);
-  if (!(data.texte || '').trim() && (type.main || !files.length)) throw new Waiting('livrable vide');
+  if (type.edit) {
+    if (!norm(data.note) || files.length) throw new Waiting('retouche sans note à refaire, ou avec des fichiers');
+  } else if (!(data.texte || '').trim() && (type.main || !files.length)) throw new Waiting('livrable vide');
   if (type.main && files.length) throw new Waiting('une note principale n’a pas de fichier');
   return { ...data, type, texte: data.texte || '', fichiers: files };
 }
@@ -195,6 +202,34 @@ async function receiveMain(data, project, id, toBlocks) {
   const { blocks: merged, added } = mergeMain(note.blocks, blocks);
   if (!added) return null;
   return store.saveNote({ ...note, title: note.title.trim() || title || short, blocks: merged, livrables: [...(note.livrables || []), id] });
+}
+
+// Le texte, puis les fichiers, puis les photos : celles de la note, et chaque image jointe qui n'y est pas encore.
+// Une photo ajoutée ici montre le fichier déjà joint, sans le copier.
+function withPhotos(blocks) {
+  const stem = (b) => String(b.name || '').replace(/\.[^.]+$/, '').toLowerCase();
+  const files = blocks.filter((b) => b.type === 'file');
+  const photos = blocks.filter((b) => b.type === 'image');
+  for (const f of files) {
+    const ext = imageExt(f.name, f.mime);
+    if (!ext || ext === '.svg' || photos.some((p) => p.fileId === f.fileId || stem(p) === stem(f))) continue;
+    photos.push({ ...store.newBlock('image', { fileId: f.fileId, name: f.name }), id: `${f.id}-photo` });
+  }
+  return [...blocks.filter((b) => !b.fileId), ...files, ...photos];
+}
+
+async function receiveEdit(data, project, id, toBlocks) {
+  const wanted = norm(data.note);
+  const found = (await store.listNotes({ projectId: project?.id })).filter((n) => norm(n.title) === wanted || norm(n.title).startsWith(`${wanted} - `));
+  if (found.length !== 1) throw new Waiting(`${found.length ? 'plusieurs notes' : 'aucune note'} « ${data.note} »`);
+  const [note] = found;
+  if ((note.livrables || []).includes(id)) return null;
+  if (note.locked) throw new Waiting(`la note « ${note.title} » est verrouillée`);
+  if (isOpen(note)) throw new Waiting(`la note « ${note.title} » est ouverte : elle sera refaite quand tu la quitteras`);
+  const text = data.texte.trim() ? toBlocks(data.texte.trim()) : note.blocks.filter((b) => !b.fileId);
+  const blocks = [...text, ...note.blocks.filter((b) => b.fileId)];
+  const category = (project?.categories || []).find((c) => c.id === note.categoryId);
+  return store.saveNote({ ...note, blocks: isGraphic(note, category) ? withPhotos(blocks) : blocks, livrables: [...(note.livrables || []), id] });
 }
 
 // « Contexte - Mist », sans catégorie, devient « Contexte 01 - Mist » dans la catégorie « Contexte ».
@@ -284,6 +319,7 @@ async function receive(data, id, { open, pc, stable = false, missing = [] }) {
   const toBlocks = (text) => textToBlocks(text).map((b, i) => (stable ? { ...b, id: `${id}-${i}` } : b));
   const project = data.projet === null ? null : await findProject(data.projet);
   if (type.main) return receiveMain(data, project, id, toBlocks);
+  if (type.edit) return receiveEdit(data, project, id, toBlocks);
   if (type === TYPES.contexte) data.texte = skillText(data.texte, (t) => /^contexte( \d+)? - /.test(t)).body;
   const files = [];
   for (const [i, path] of data.fichiers.entries()) if (!missing.includes(path)) files.push({ path, file: await open(path, i) });
@@ -297,7 +333,7 @@ async function receive(data, id, { open, pc, stable = false, missing = [] }) {
   const base = pc && project && await pc.projectDir(project.id);
   if (pc) for (const f of toStore) await pc.save([base, folder, f.path].filter(Boolean).join('/'), f.file);
 
-  const blocks = data.texte.trim() ? toBlocks(data.texte.trim()) : [];
+  let blocks = data.texte.trim() ? toBlocks(data.texte.trim()) : [];
   const joined = files.filter((f) => f.file.size <= MAX_JOINED);
   const large = files.filter((f) => f.file.size > MAX_JOINED);
   const line = (f) => `- ${f.path}${large.includes(f) ? ' (sur le PC seulement : plus de 50 Mo)' : ''}`;
@@ -315,6 +351,7 @@ async function receive(data, id, { open, pc, stable = false, missing = [] }) {
     if (toStore.includes(f)) fichiers.push({ path: f.path, fileId: saved.id });
     blocks.push(store.newBlock('file', { fileId: saved.id, name: file.name, size: file.size, mime: file.type }));
   }
+  if (type.photos) blocks = withPhotos(blocks);
   const title = await nextTitle(type, project, category, subject);
   if (stable) blocks.forEach((b, i) => { b.id = `${id}-${i}`; });
   const aRanger = !pc && fichiers.length ? { aRanger: { projet: project?.id || null, dossier: folder, fichiers } } : {};
